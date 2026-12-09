@@ -39,27 +39,17 @@ Download the matching executable from the **[Releases](https://github.com/LINOO-
 
 ### 3. First Launch & Windows SmartScreen
 
-Double-click `WirelessDeviceManagement-win-x64.exe`. A battery icon will appear in the **system tray notification area** at the bottom-right corner of the taskbar (click the `^` overflow chevron if hidden, and drag the icon onto the taskbar to keep it pinned).
+Double-click the `.exe` for your PC architecture. On the first manual launch, a dialog titled **"Peripheral Battery is running"** explains where to find the tray icon. To start the app automatically when you sign in to Windows, check **"Launch at startup"** and click **"Get started"**. This option is off by default and can be changed anytime in the tray menu. Once enabled, the app starts silently into the system tray at sign-in.
 
 > ⚠️ **Seeing "Windows protected your PC" (SmartScreen)?**  
 > Because this is a free, community open-source project without a paid commercial code-signing certificate, Windows SmartScreen may show a warning on first launch:
 > 1. Click **"More info"** → **"Run anyway"** to launch normally.
 > 2. If you prefer, you can inspect the full source code in this repository and build the executable yourself using the instructions below.
 
-### 4. Everyday Usage & Status Indicators
+### 4. Find the App in the Taskbar
 
-- **Open the panel**: **Left-click or right-click** the tray icon — both open the panel cleanly at the exact same position above the taskbar icon.
-- **Battery colors**:
-  - 🟢 **Green** (`> 50%`): Good battery
-  - 🟠 **Amber** (`21% – 50%`): Medium / low battery
-  - 🔴 **Red** (`≤ 20%`): Low battery (the taskbar tray icon also turns red)
-  - ⚪ **Gray hollow battery (Unknown)**: No battery reading is exposed over the current connection
-- **Header count & tooltips**:
-  - The header count only counts **confirmed online peripherals** — plugged-in wireless receivers with unconfirmed or offline devices are excluded.
-  - **Hover over the tray icon** for a compact summary; **hover over any device row** to view its connection type, reading source (Windows Device Property / Bluetooth HFP / BLE GATT / USB HID), or the exact reason a receiver could not report battery (such as outdated receiver firmware).
-- **Refresh in place**: Clicking **Refresh** keeps the panel open and updates device readings live without dismissing the menu.
-- **Launch at startup**: Toggle the startup option in the menu (off by default, stored in the current user registry). If you move the `.exe` later, the startup path updates automatically on the next run.
-- **Uninstall**: Uncheck launch at startup → click Exit → delete the `.exe`. Nothing is left behind.
+1. After closing the welcome dialog, the app continues running in the **system tray notification area**. By default it appears inside the hidden icons overflow (`^`) at the bottom-right corner as a horizontal battery icon. Drag it out onto the taskbar next to the clock if you want it always visible.
+2. Left-click or right-click the battery icon to open the panel, or hover over it to quickly view the battery level of all connected devices. When the app is already running, click this icon or launch the `.exe` again to open the panel directly.
 
 ---
 
@@ -67,22 +57,48 @@ Double-click `WirelessDeviceManagement-win-x64.exe`. A battery icon will appear 
 
 Device detection, online confirmation, and battery reporting depend on the hardware model, firmware version, and connection mode (Bluetooth vs. 2.4 GHz dongle vs. wired USB).
 
-> 📢 **Transparency note**: The author does not own every peripheral on the market. Models marked **"Pending real-device feedback"** are implemented from established open specifications (Linux kernel, Solaar, OpenRazer, and public HID specs) and verified with simulated packet unit tests. Real-world feedback via GitHub Issues is warmly welcomed!
+> 📢 **Compatibility & Strict Allowlist Policy**:
+> - **Bluetooth & standard Windows battery APIs** work across any brand/model that reports standard OS battery data.
+> - **2.4 GHz dongles & vendor-private USB HID protocols** use a **strict `VID:PID` allowlist**: the app **only** sends private write queries to the exact `VID:PID` models listed below so unlisted hardware is never disturbed. Unlisted models from the same vendor still appear by name and use standard Windows/Bluetooth readings, while proprietary 2.4 GHz battery safely displays **Unknown**.
+> - Models marked **"Pending real-device feedback"** are built from established open specs (Linux kernel, Solaar, OpenRazer, HeadsetControl, Compx) and covered by simulated packet tests. If your model (such as other ATK / VXE / Razer / HyperX PIDs) is not listed yet, click **Copy diagnostics** in the tray menu and open an Issue!
 
-| Device / Protocol | Connection & Identifier | Capabilities | Verification Status |
+### 1. Standard OS & Bluetooth Protocols (Brand-Agnostic)
+
+| Protocol / Category | Scope | Capabilities | Verification Status |
 | :--- | :--- | :--- | :--- |
-| **Classic Bluetooth headsets / peripherals** | Windows standard property + HFP | Percentage battery | ✅ Hardware-verified (MCHOSE V9 Pro Bluetooth) |
-| **Bluetooth LE peripherals** | Windows property + GATT Battery Service (`0x180F`) | Percentage battery (when exposed by device) | 🧪 Generic protocol implemented; depends on device |
-| **Xbox Wireless Controller** | Bluetooth `045E:02E0 / 02FD / 0B05 / 0B13 / 0B22` | Windows Gaming Input battery levels with unreported-battery fallback protection | ✅ Verified on `02E0`; other PIDs pending feedback |
-| **WOBKEY Rainy75 V2** | USB wired `36B0:3075` / 2.4G dongle `36B0:3071` | Read-only background passive HID listener (0 ms polling block) | ✅ Wired `3075` verified; dongle `3071` pending feedback |
-| **MCHOSE A5 Series Mice** | 2.4G dongle `2023:F013` / A5 Pro Max wired `2023:F019` | Dedicated USB HID battery query; wired falls back to Windows battery if HID fails | ✅ Dongle `F013` verified; wired `F019` pending feedback |
-| **MCHOSE V9 Pro / G9 Pro Receivers** | `291D:385D` (product-name & firmware gated) | V9 Pro FW `≥ 0008` / G9 Pro FW `≥ 0006` battery & offline status; older FW explains limitation | ✅ FW `0004` fallback verified; newer FW pending feedback |
-| **MCHOSE V9 / G9 / S9 Pro Receivers** | `291D:385D` (matched by USB product name) | Identifies plugged-in receiver without sending unsupported probes | 🧪 Pending real-device feedback |
-| **MCHOSE V9 Turbo+ Receiver** | `3837:600A` | Dedicated USB HID battery & offline status | 🧪 Public protocol; pending real-device feedback |
-| **Logitech HID++ 2.0 Peripherals** | Allowlisted receivers (Bolt `C548`, Unifying `C52B/C532`, Lightspeed `C539/C53F/C541/C545/C547/C54D`) & direct mice (G Pro / G502 Lightspeed / GPX) | Strict HID++ long-report collection check + `IRoot.Ping` handshake + `0x1004`/`0x1000`/`0x1001` battery; zero writes to unknown models | 🧪 Public HID++ 2.0 spec + mock tests; pending feedback |
-| **Razer Wireless Peripherals (OpenRazer allowlist)** | 15 verified PIDs (Viper Ultimate / V2 Pro / V3 Pro, DeathAdder V3 Pro, Basilisk Ultimate / V3 Pro, Naga Pro, HyperPolling Dongle) | Deterministic per-model Transaction ID over 91-byte Feature report; zero writes to unknown models | 🧪 OpenRazer spec + mock tests; pending feedback |
-| **Sony DualSense / DualShock 4** | `VID_054C` USB wired mode | Read-only background HID input report listener (zero writes) | 🧪 Public report spec + unit tests; pending feedback |
-| **Other Generic USB Peripherals** | Windows `System.Devices.BatteryLife` & device properties | Classified via system device class & standard HID Top-Level Collection usage | 🧪 Generic support; private protocols require per-model support |
+| **Classic Bluetooth headsets / peripherals** | Any Bluetooth device reporting Windows standard property or HFP battery | Percentage battery | ✅ Hardware-verified (MCHOSE V9 Pro Bluetooth) |
+| **Bluetooth LE peripherals** | Any BLE mouse, keyboard, or headset exposing GATT Battery Service (`0x180F`) | Percentage battery (depends on device exposure) | 🧪 Generic protocol implemented; depends on device |
+| **Xbox Wireless Controller** | Bluetooth `045E:02E0` / `02FD` / `0B05` / `0B13` / `0B22` | Windows Gaming Input battery levels with unreported-battery fallback protection | ✅ Verified on `02E0`; other PIDs pending feedback |
+| **Other Generic USB Peripherals** | USB devices exposing Windows `System.Devices.BatteryLife` | Classified via system device class & standard HID Top-Level Collection usage | 🧪 Generic support; private protocols see allowlist below |
+
+### 2. Explicit USB / 2.4 GHz Private Protocol Allowlist
+
+| Brand | Explicitly Supported Models & Modes | Exact `VID:PID` | Capabilities & Notes | Verification Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **WOBKEY** | Rainy75 V2 (USB wired) | `36B0:3075` | Read-only background passive HID listener (0 ms polling block) | ✅ Hardware-verified |
+| **WOBKEY** | Rainy75 V2 (2.4G dongle) | `36B0:3071` | Read-only passive listener; keeps unconfirmed receiver entry when idle | 🧪 Pending real-device feedback |
+| **MCHOSE** | A5 Series Mice (2.4G dongle) | `2023:F013` | Dedicated USB HID battery query | ✅ Hardware-verified |
+| **MCHOSE** | A5 Pro Max (USB wired) | `2023:F019` | Dedicated USB HID query; falls back to Windows battery on failure | 🧪 Pending real-device feedback |
+| **MCHOSE** | V9 Pro Receiver (product `MCHOSE V9 PRO`) | `291D:385D` | FW `≥ 0008` battery & offline status; older FW explains limitation | ✅ FW `0004` fallback verified; `≥ 0008` pending feedback |
+| **MCHOSE** | G9 Pro Receiver (product `MCHOSE G9 PRO`) | `291D:385D` | FW `≥ 0006` battery & offline status | 🧪 Pending real-device feedback |
+| **MCHOSE** | V9 / G9 / S9 Pro Receivers (matched by USB product name) | `291D:385D` | Identifies plugged-in receiver without sending unsupported probes | 🧪 Pending real-device feedback |
+| **MCHOSE** | V9 Turbo+ Receiver | `3837:600A` | Dedicated USB HID battery & offline status | 🧪 Public protocol; pending real-device feedback |
+| **Logitech** | Logi Bolt Receiver (paired HID++ 2.0 mice/keyboards) | `046D:C548` | `IRoot.Ping` handshake + `SoftwareId` rotation + `0x1004`/`0x1000`/`0x1001` multi-slot read | 🧪 Public HID++ 2.0 spec + mock tests; pending feedback |
+| **Logitech** | Unifying Receiver (paired HID++ 2.0 mice/keyboards) | `046D:C52B`, `046D:C532` | Same as above (re-identifies slots on each cycle for re-pairing) | 🧪 Public HID++ 2.0 spec + mock tests; pending feedback |
+| **Logitech** | Lightspeed Receivers (paired HID++ 2.0 peripherals) | `046D:C539`, `046D:C53F`, `046D:C541`, `046D:C545`, `046D:C547`, `046D:C54D` | Same as above | 🧪 Public HID++ 2.0 spec + mock tests; pending feedback |
+| **Logitech** | G Pro Wireless / G502 Lightspeed / G Pro X Superlight (USB wired) | `046D:C088`, `046D:C08D`, `046D:C094` | Direct `0xFF` HID++ query; zero writes to unlisted `VID_046D` models | 🧪 Public HID++ 2.0 spec + mock tests; pending feedback |
+| **Razer** | Viper Ultimate (wired / 2.4G dongle) | `1532:007A` / `1532:007B` | OpenRazer 91B Feature (`Tx=0x1F` + XOR checksum) | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | Basilisk Ultimate (wired / 2.4G dongle) | `1532:0086` / `1532:0088` | Same as above | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | Naga Pro (wired / 2.4G dongle) | `1532:008F` / `1532:0090` | Same as above | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | Viper V2 Pro (wired / 2.4G dongle) | `1532:00A5` / `1532:00A6` | Same as above | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | Basilisk V3 Pro (wired / 2.4G dongle) | `1532:00AA` / `1532:00AB` | Same as above | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | HyperPolling Wireless Dongle (4K/8K) | `1532:00B3` | Same as above | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | DeathAdder V3 Pro (wired / 2.4G dongle) | `1532:00B6` / `1532:00B7` | Same as above | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Razer** | Viper V3 Pro (wired / 2.4G dongle) | `1532:00C0` / `1532:00C1` | Same as above; zero writes to unlisted `VID_1532` models | 🧪 OpenRazer spec + mock tests; pending feedback |
+| **Sony PlayStation** | DualSense / DualSense Edge (USB wired) | `054C:0CE6`, `054C:0DF2` | Read-only 64B HID input listener (zero writes) | 🧪 Public report spec + unit tests; pending feedback |
+| **Sony PlayStation** | DualShock 4 (USB wired) | `054C:05C4`, `054C:09CC`, `054C:0BA0` | Read-only 64B HID input listener (zero writes) | 🧪 Public report spec + unit tests; pending feedback |
+| **VXE / ATK** | VXE R1 SE+ (2.4G 1K dongle / USB wired) | `3554:F58E`, `373B:1085` / `3554:F58F` | Compx `0xFF02:0x0002` 17B protocol (`0x08 0x04` + `0x55` checksum); **only these 3 PIDs currently** — submit diagnostics for other ATK/VXE/VGN models | 🧪 Public Compx spec + mock tests; pending feedback |
+| **HyperX** | Cloud Alpha Wireless (2.4G dongle) | `03F0:098D` | `0xFF43:0x0202` collection `0x21 0xBB 0x0B` battery & offline read; zero writes to other `VID_03F0` devices | 🧪 HeadsetControl spec + mock tests; pending feedback |
 
 ---
 
@@ -107,11 +123,12 @@ The app is designed to stay quiet and never interrupt games or full-screen work.
 
 Real-world hardware reports and new device requests are always welcome! Open an issue using the **[Device compatibility template](https://github.com/LINOO-CH/WirelessDeviceManagement/issues/new/choose)** and include:
 
-1. **Brand, exact model, and connection mode** (Bluetooth / 2.4 GHz dongle / wired USB, plus receiver firmware version if known).
-2. **Anonymized USB VID / PID**:
-   - In Device Manager: right-click device → **Properties** → **Details** → **Hardware Ids** (share only `VID_xxxx&PID_xxxx`).
-   - Or run `pnputil /enum-devices /connected /bus USB` in PowerShell.
-3. **Privacy reminder**: Please strip serial numbers, Bluetooth MAC addresses, and personal local file paths before submitting.
+1. **Recommended: One-click sanitized diagnostics (fastest)**  
+   Connect your peripheral → click **Copy diagnostics** in the tray menu → paste directly into your Issue. The generated Markdown report automatically includes detected devices, sanitized `VID_xxxx&PID_xxxx` IDs, and HID collection signatures (`UsagePage / Usage`, report lengths, Report IDs), while **automatically stripping serial numbers, Bluetooth MAC addresses, and local user paths**.
+2. **Extra context**: Mention the **brand, exact model, and connection mode** (Bluetooth / 2.4 GHz dongle / wired USB, plus receiver firmware version if known) and the actual battery reading shown by official vendor software.
+3. **Manual fallback (if the app cannot be opened)**:
+   - In Device Manager: right-click device → **Properties** → **Details** → **Hardware Ids** (share only `VID_xxxx&PID_xxxx`), or run `pnputil /enum-devices /connected /bus USB` in PowerShell.
+   - Please strip serial numbers, Bluetooth MAC addresses, and personal local file paths manually before submitting.
 
 ---
 
@@ -142,27 +159,38 @@ dotnet publish WirelessDeviceManagement.csproj -c Release -r win-x64 --self-cont
 ### Architecture
 
 ```text
-├── Program.cs                 # Entry point (single-instance Mutex, PerMonitorV2 high DPI)
+├── Program.cs                 # Entry point (single-instance Mutex, activation wakeup, PerMonitorV2 DPI)
 ├── Models/
 │   └── Peripheral.cs          # Peripheral model and battery/source/receiver enums
 ├── Settings/
-│   └── LoginStartup.cs        # Current-user startup registry management & path sync
+│   ├── AppStrings.cs          # Automatic ZH/EN localization following Windows UI language
+│   ├── FirstLaunchSettings.cs # First-launch guide completion persistence
+│   ├── LoginStartup.cs        # Current-user startup registry management & path sync
+│   └── UpdateChecker.cs       # Manual-only GitHub Releases update checker
 ├── Discovery/
 │   ├── WindowsDeviceApi.cs    # SetupAPI / CfgMgr32 P/Invoke & standard battery properties
-│   └── PeripheralDiscovery.cs # Bluetooth, BLE GATT, HFP, Xbox, and USB discovery & merge
+│   ├── PeripheralDiscovery.cs # Bluetooth, BLE GATT, HFP, Xbox, and USB discovery & merge
+│   └── DiagnosticExporter.cs  # One-click privacy-sanitized Markdown diagnostic exporter
 ├── Protocols/
 │   ├── HidTransport.cs        # hid.dll I/O, zero-write collection inspection, passive listener
 │   ├── UsbBatteryReaders.cs   # Private USB HID coordinator + MCHOSE / Rainy75 readers
-│   ├── LogitechHidppReader.cs # Logitech HID++ 2.0 allowlisted reader
+│   ├── LogitechHidppReader.cs # Logitech HID++ 2.0 allowlisted reader (with SoftwareId rotation)
 │   ├── RazerReader.cs         # Razer OpenRazer allowlisted reader
-│   └── SonyControllerReader.cs# Sony DualSense / DS4 read-only listener
+│   ├── SonyControllerReader.cs# Sony DualSense / DS4 read-only listener
+│   ├── CompxMouseReader.cs    # VXE / ATK (Compx 17-byte protocol) allowlisted reader
+│   └── HyperXHeadsetReader.cs # HyperX Cloud Alpha Wireless allowlisted reader
 ├── Tray/
-│   ├── TrayController.cs      # Tray lifecycle, watchers, unified click anchor, in-place refresh
-│   ├── TrayTheme.cs           # Light/Dark/High-Contrast palette & Win11 DWM rounded frame
+│   ├── TrayController.cs      # Tray lifecycle, watchers, hover state machine, wakeup & menu
+│   ├── StartupGuide.cs        # Native TaskDialog first-launch guide
+│   ├── TrayHoverPopup.cs      # Minimal Fluent hover summary card for all devices
+│   ├── TrayTheme.cs           # Light/Dark/High-Contrast palette, DWM corners & shared drawing
 │   ├── TrayIconFactory.cs     # Theme-aware high-DPI vector tray icon renderer
 │   └── DeviceMenuItem.cs      # Fluent two-line device cards, vector battery symbol & renderer
+├── assets/
+│   ├── app.ico                # Multi-resolution Fluent application icon embedded in the .exe
+│   └── preview.png            # UI preview image
 └── tests/
-    └── ReceiverStatusChecks.cs# Protocol, zero-write mock transport, classification & UI tests
+    └── ReceiverStatusChecks.cs# Protocol, zero-write mock transport, i18n, diagnostics & UI tests
 ```
 
 ### Protocol References

@@ -5,7 +5,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AssemblyName>WirelessDeviceManagement</AssemblyName>
-    <Version>1.0.0</Version>
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
     <Product>Wireless Device Management</Product>
     <Description>Lightweight Windows system tray utility for monitoring wired and wireless peripheral battery levels.</Description>
     <Copyright>Copyright (c) 2026 Wireless Device Management Contributors</Copyright>

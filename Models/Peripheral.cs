@@ -13,22 +13,22 @@ internal sealed record Peripheral(string Name, string Connection, int? Battery, 
 
     public string BatteryText => (Battery, HasBatteryLevelOnly) switch
     {
-        (10, true) => "电量极低",
-        (40, true) => "电量较低",
-        (70, true) => "电量中等",
-        (100, true) => "电量充足",
+        (10, true) => AppStrings.BatteryCritical,
+        (40, true) => AppStrings.BatteryLow,
+        (70, true) => AppStrings.BatteryMedium,
+        (100, true) => AppStrings.BatteryHigh,
         (int percent, _) => $"{percent}%",
-        _ when ReceiverStatus == ReceiverLink.Offline => "耳机离线",
-        _ => "电量未知",
+        _ when ReceiverStatus == ReceiverLink.Offline => AppStrings.BatteryHeadsetOffline,
+        _ => AppStrings.BatteryUnknown,
     };
 
     public string? BatterySourceText => Source switch
     {
-        BatterySource.WindowsDevice => "Windows 设备属性",
-        BatterySource.BluetoothHandsFree => "蓝牙免提（HFP）",
-        BatterySource.BluetoothGatt => "蓝牙低功耗电池服务（GATT）",
-        BatterySource.WindowsGameController => "Windows 游戏控制器接口",
-        BatterySource.UsbHid => "USB HID",
+        BatterySource.WindowsDevice => AppStrings.SourceWindowsDevice,
+        BatterySource.BluetoothHandsFree => AppStrings.SourceBluetoothHfp,
+        BatterySource.BluetoothGatt => AppStrings.SourceBluetoothGatt,
+        BatterySource.WindowsGameController => AppStrings.SourceGameController,
+        BatterySource.UsbHid => AppStrings.SourceUsbHid,
         _ => null,
     };
 }

@@ -39,27 +39,17 @@
 
 ### 3. 首次运行与 SmartScreen 提示
 
-双击运行 `WirelessDeviceManagement-win-x64.exe` 后，程序会静默出现在屏幕右下角的**系统托盘通知区域**（如果被折叠，请点击任务栏右下角向上的 `^` 箭头，可把电池图标拖到任务栏外侧常驻）。
+双击与你的电脑架构匹配的 `.exe`。首次手动运行时，会看到 **「外设电量已启动」** 提示。如果希望以后登录 Windows 时自动运行，勾选 **「开机自动启动」**，再点击 **「开始使用」**。这个选项默认不勾选，之后也可以在托盘菜单里更改。启用开机自启后，应用会在登录时静默进入托盘。
 
 > ⚠️ **遇到「Windows 已保护你的电脑」怎么办？**  
 > 本项目为个人开源免费软件，未使用昂贵的商业代码签名证书，首次运行时 Windows Defender SmartScreen 可能会弹出蓝色提示窗口。你可以：
 > 1. 点击提示窗中的 **「更多信息」** → **「仍要运行」** 即可正常启动；
 > 2. 如果有顾虑，可以直接查看本仓库全部开源代码，或按文末「从源码自行构建」一节亲自编译。
 
-### 4. 日常使用与界面说明
+### 4. 在任务栏找到应用
 
-- **打开面板**：**左键或右键**单击任务栏托盘图标，菜单会固定在图标上方同一位置弹出。
-- **看懂电量与颜色**：
-  - 🟢 **绿色**（`> 50%`）：电量充足
-  - 🟠 **琥珀色**（`21% ~ 50%`）：电量中等 / 较低
-  - 🔴 **红色**（`≤ 20%`）：低电量提醒（任务栏图标也会同步变红）
-  - ⚪ **灰色空电池（电量未知）**：当前连接方式未提供可用电量数据
-- **看懂顶部计数与副标题**：
-  - 顶部右侧的 **「N 台已连接」** 仅统计**已确认在线的外设**，不会把仅插着但未确认设备在线的无线接收器算进去。
-  - 将鼠标**悬停在托盘图标**上可查看摘要；**悬停在任意设备行**上可查看详细连接方式、读数来源（Windows 设备属性 / 蓝牙免提 HFP / BLE GATT / USB HID）或接收器未读到电量的具体原因（例如接收器固件过旧）。
-- **立即刷新**：点击菜单中的 **「立即刷新」** 会保持面板打开并在原地实时更新列表，无需重新点开菜单。
-- **开机自动启动**：勾选 **「开机自动启动」** 后会写入当前用户注册表启动项（默认关闭）。若后续移动了 `.exe` 的存放位置，程序下次启动会自动同步更新启动路径。
-- **完全卸载**：取消勾选「开机自动启动」→ 点击「退出」→ 直接删除 `.exe` 文件即可，无残留文件或后台服务。
+1. 关闭启动提示后，应用继续在**任务栏通知区域**运行。默认在屏幕右下角的隐藏区里，图标是一个横向电池。想让它一直显示，可以把它从隐藏区拖到时钟旁的通知区域
+2. 左键或右键单击电池图标，会打开外设电量面板；将鼠标停在图标上可快速查看所有设备的简要电量。应用已在运行时，点击该图标或再次双击 `.exe` 均可打开面板。
 
 ---
 
@@ -67,22 +57,48 @@
 
 识别设备、确认在线状态以及读取电量取决于设备型号、固件版本与连接方式（同一设备切换蓝牙 / 2.4G / 有线时，公开的电量信息可能不同）。
 
-> 📢 **诚实说明**：作者手头无法覆盖市面上所有品牌的实机硬件。表中标为 **「待实机验证」** 的设备均严格依据权威开源协议规范（Linux 内核 / Solaar / OpenRazer / 公开 HID 规范）编写并通过模拟报文单测，欢迎拥有对应设备的用户实机测试后在 Issues 中反馈！
+> 📢 **说明与白名单原则**：
+> - **蓝牙与 Windows 标准协议**不限品牌与型号，只要设备按系统标准上报电量即可开箱显示。
+> - **2.4G 接收器与厂商私有 USB HID 协议**采用**严格白名单**机制：程序**只向下方明确列出的 `VID:PID` 型号**发送私有查询指令，避免对陌生外设误发写指令造成异常；未列出的同品牌型号仍会显示设备名与系统/蓝牙标准电量，但 2.4G 私有电量会保守显示「电量未知」。
+> - 标为 **「待实机反馈」** 的型号均严格依据权威开源规范（Linux 内核 / Solaar / OpenRazer / HeadsetControl / Compx 公开协议）编写并通过模拟报文单测；如果你的设备未在表中（例如其他 ATK / VXE / 雷蛇 / HyperX 型号），点一下菜单里的 **「复制脱敏诊断信息」** 提 Issue 即可快速增补！
 
-| 设备 / 协议 | 连接与标识 | 能力说明 | 当前验证状态 |
+### 1. 通用标准协议（不限品牌，开箱即用）
+
+| 协议 / 设备类别 | 适用范围 | 能力说明 | 当前验证状态 |
 | :--- | :--- | :--- | :--- |
-| **经典蓝牙耳机 / 外设** | Windows 标准属性 + HFP 免提 | 百分比电量 | ✅ 已实机验证（MCHOSE V9 Pro 蓝牙模式） |
-| **Bluetooth LE（低功耗蓝牙）** | Windows 属性 + 标准 GATT Battery Service (`0x180F`) | 百分比电量（取决于设备是否公开标准服务） | 🧪 通用协议已实现，视具体设备而定 |
-| **Xbox 无线手柄** | 蓝牙 `045E:02E0 / 02FD / 0B05 / 0B13 / 0B22` | Windows 游戏控制器接口，支持电量档位与未上报电池降级保护 | ✅ 已实机验证 `02E0`；其余 PID 待实机反馈 |
-| **WOBKEY Rainy75 V2** | USB 有线 `36B0:3075` / 2.4G 接收器 `36B0:3071` | 后台只读被动监听固件状态帧（零轮询阻塞） | ✅ 有线 `3075` 已实机验证；接收器 `3071` 待反馈 |
-| **MCHOSE A5 系列鼠标** | 2.4G 接收器 `2023:F013` / A5 Pro Max 有线 `2023:F019` | 专用 USB HID 电量查询；有线查询失败时自动回退系统电量 | ✅ 接收器 `F013` 已实机验证；有线 `F019` 待反馈 |
-| **MCHOSE V9 Pro / G9 Pro 接收器** | `291D:385D`（按产品名与固件版本门控） | V9 Pro 固件 `≥ 0008` / G9 Pro `≥ 0006` 查电量与离线状态；旧固件提示原因 | ✅ 固件 `0004` 降级提示已实机验证；高版本读数待反馈 |
-| **MCHOSE V9 / G9 / S9 Pro 接收器** | `291D:385D`（按产品名精确区分） | 仅标注接收器，不发不兼容探测指令 | 🧪 待实机反馈 |
-| **MCHOSE V9 Turbo+ 接收器** | `3837:600A` | 专用 USB HID 电量与离线查询 | 🧪 依据公开协议接入，待实机反馈 |
-| **罗技 HID++ 2.0 无线外设** | 已知接收器（Bolt `C548`、Unifying `C52B/C532`、Lightspeed `C539/C53F/C541/C545/C547/C54D`）及部分直连鼠标（G Pro / G502 Lightspeed / GPX） | 严格校验 HID++ 长包集合与 `IRoot.Ping` 握手后读取设备名与 `0x1004`/`0x1000`/`0x1001` 电量；未知型号零写入 | 🧪 依据公开 HID++ 2.0 协议与模拟单测接入，待实机反馈 |
-| **雷蛇无线外设（OpenRazer 白名单）** | Viper Ultimate / V2 Pro / V3 Pro、DeathAdder V3 Pro、Basilisk Ultimate / V3 Pro、Naga Pro、HyperPolling Dongle 等 15 个已核对 PID | 按型号绑定的确定性 Transaction ID 读取 91 字节 Feature 电量；未知型号零写入 | 🧪 依据 OpenRazer 公开协议与模拟单测接入，待实机反馈 |
-| **Sony DualSense / DualShock 4** | `VID_054C` USB 有线模式 | 后台纯只读监听输入报表解析电量，零写操作 | 🧪 依据公开报表规范接入，待实机反馈 |
-| **其他通用 USB 外设** | Windows 标准 `System.Devices.BatteryLife` 与设备属性 | 按系统类别与标准 HID 用途识别设备并读取系统公开电量 | 🧪 通用支持；厂商私有协议需逐型号适配 |
+| **经典蓝牙耳机 / 外设** | 任意支持 Windows 标准属性或 HFP 免提电量的蓝牙外设 | 百分比电量 | ✅ 已实机验证（MCHOSE V9 Pro 蓝牙模式） |
+| **Bluetooth LE（低功耗蓝牙）** | 任意公开标准 GATT Battery Service（`0x180F`）的蓝牙鼠标、键盘、耳机等 | 百分比电量（取决于设备是否公开标准服务） | 🧪 通用协议已实现，视具体设备而定 |
+| **Xbox 无线手柄** | 蓝牙 `045E:02E0` / `02FD` / `0B05` / `0B13` / `0B22` | Windows 游戏控制器接口，支持电量档位与未上报电池降级保护 | ✅ 已实机验证 `02E0`；其余 PID 待实机反馈 |
+| **其他通用 USB 外设** | 支持 Windows 标准 `System.Devices.BatteryLife` 属性的外设 | 按系统类别与标准 HID 用途识别设备并读取系统公开电量 | 🧪 通用支持；厂商私有协议需见下方白名单 |
+
+### 2. USB / 2.4G 私有协议明确支持清单（白名单明细）
+
+| 品牌 | 明确支持的型号与连接方式 | 精确 `VID:PID` | 能力与限制说明 | 当前验证状态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **WOBKEY** | Rainy75 V2（USB 有线） | `36B0:3075` | 后台只读被动监听状态帧（零轮询阻塞） | ✅ 已实机验证 |
+| **WOBKEY** | Rainy75 V2（2.4G 接收器） | `36B0:3071` | 后台只读被动监听；无帧时保留接收器提示 | 🧪 待实机反馈 |
+| **MCHOSE 迈从** | A5 系列鼠标（2.4G 接收器） | `2023:F013` | 专用 USB HID 电量查询 | ✅ 已实机验证 |
+| **MCHOSE 迈从** | A5 Pro Max（USB 有线） | `2023:F019` | 专用 USB HID 查询；失败自动回退系统电量 | 🧪 待实机反馈 |
+| **MCHOSE 迈从** | V9 Pro 接收器（产品名 `MCHOSE V9 PRO`） | `291D:385D` | 固件 `≥ 0008` 查电量与离线状态；旧固件提示原因 | ✅ 固件 `0004` 降级提示已实机验证；`≥ 0008` 待反馈 |
+| **MCHOSE 迈从** | G9 Pro 接收器（产品名 `MCHOSE G9 PRO`） | `291D:385D` | 固件 `≥ 0006` 查电量与离线状态 | 🧪 待实机反馈 |
+| **MCHOSE 迈从** | V9 / G9 / S9 Pro 接收器（按产品名匹配） | `291D:385D` | 仅识别已插入接收器，不发不兼容探测指令 | 🧪 待实机反馈 |
+| **MCHOSE 迈从** | V9 Turbo+ 接收器 | `3837:600A` | 专用 USB HID 电量与离线查询 | 🧪 依据公开协议接入，待实机反馈 |
+| **Logitech 罗技** | Logi Bolt 接收器（支持其配对的 HID++ 2.0 键鼠） | `046D:C548` | `IRoot.Ping` 握手 + `SoftwareId` 轮换 + `0x1004`/`0x1000`/`0x1001` 多槽位读取 | 🧪 依据公开 HID++ 2.0 协议与模拟单测接入，待实机反馈 |
+| **Logitech 罗技** | Unifying 优联接收器（支持其配对的 HID++ 2.0 键鼠） | `046D:C52B`、`046D:C532` | 同上（多槽位每轮重新识别，支持换绑） | 🧪 依据公开 HID++ 2.0 协议与模拟单测接入，待实机反馈 |
+| **Logitech 罗技** | Lightspeed 接收器（支持其配对的 HID++ 2.0 无线外设） | `046D:C539`、`046D:C53F`、`046D:C541`、`046D:C545`、`046D:C547`、`046D:C54D` | 同上 | 🧪 依据公开 HID++ 2.0 协议与模拟单测接入，待实机反馈 |
+| **Logitech 罗技** | G Pro Wireless / G502 Lightspeed / G Pro X Superlight（USB 直连） | `046D:C088`、`046D:C08D`、`046D:C094` | 直连 `0xFF` 通道读取电量；未列出的其他 `VID_046D` 型号零写入 | 🧪 依据公开 HID++ 2.0 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | Viper Ultimate（有线 / 2.4G 接收器） | `1532:007A` / `1532:007B` | OpenRazer 91B Feature（`Tx=0x1F` + XOR 校验） | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | Basilisk Ultimate（有线 / 2.4G 接收器） | `1532:0086` / `1532:0088` | 同上 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | Naga Pro（有线 / 2.4G 接收器） | `1532:008F` / `1532:0090` | 同上 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | Viper V2 Pro（有线 / 2.4G 接收器） | `1532:00A5` / `1532:00A6` | 同上 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | Basilisk V3 Pro（有线 / 2.4G 接收器） | `1532:00AA` / `1532:00AB` | 同上 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | HyperPolling Wireless Dongle（4K/8K 接收器） | `1532:00B3` | 同上 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | DeathAdder V3 Pro（有线 / 2.4G 接收器） | `1532:00B6` / `1532:00B7` | 同上 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Razer 雷蛇** | Viper V3 Pro（有线 / 2.4G 接收器） | `1532:00C0` / `1532:00C1` | 同上；未列出的其他 `VID_1532` 型号零写入 | 🧪 依据 OpenRazer 协议与模拟单测接入，待实机反馈 |
+| **Sony PlayStation** | DualSense / DualSense Edge（USB 有线） | `054C:0CE6`、`054C:0DF2` | 后台纯只读监听 64B 输入报表，零写操作 | 🧪 依据公开报表规范接入，待实机反馈 |
+| **Sony PlayStation** | DualShock 4（USB 有线） | `054C:05C4`、`054C:09CC`、`054C:0BA0` | 后台纯只读监听 64B 输入报表，零写操作 | 🧪 依据公开报表规范接入，待实机反馈 |
+| **VXE / ATK** | VXE R1 SE+（2.4G 1K 接收器 / USB 有线） | `3554:F58E`、`373B:1085` / `3554:F58F` | Compx `0xFF02:0x0002` 17B 协议（`0x08 0x04` + `0x55` 校验和）；**暂仅含此 3 个 PID**，其余 ATK/VXE/VGN 型号待收集诊断后增补 | 🧪 依据公开 Compx 协议与模拟单测接入，待实机反馈 |
+| **HyperX 极度未知** | Cloud Alpha Wireless（2.4G 接收器） | `03F0:098D` | `0xFF43:0x0202` 集合 `0x21 0xBB 0x0B` 查电量与离线；其余 `VID_03F0` 设备零写入 | 🧪 依据 HeadsetControl 公开协议与模拟单测接入，待实机反馈 |
 
 ---
 
@@ -107,11 +123,12 @@ Windows 系统默认不解析各厂商私有的 2.4G 接收器电量协议。为
 
 非常欢迎大家提交实机验证结果或新设备适配申请！请前往本仓库 **[Issues → 新建 Issue → 选择「设备兼容性 / Device compatibility」](https://github.com/LINOO-CH/WirelessDeviceManagement/issues/new/choose)** 模板填写：
 
-1. **品牌、完整型号与连接方式**（蓝牙 / 2.4G 接收器 / 有线；如有接收器固件版本号请一并注明）；
-2. **USB VID / PID（脱敏提供）**：
-   - 方法 A：打开「设备管理器」→ 右键外设「属性」→「详细信息」→ 下拉选择「硬件 ID」，仅复制 `VID_xxxx&PID_xxxx` 两段；
-   - 方法 B：在 PowerShell 运行 `pnputil /enum-devices /connected /bus USB` 查找对应设备。
-3. **隐私提醒**：提交 Issue 前请**务必删除设备序列号、完整蓝牙 MAC 地址和个人本地路径**。
+1. **推荐：一键复制脱敏诊断信息（最省事）**  
+   先插上需要反馈的外设 → 点击托盘菜单中的 **「复制脱敏诊断信息」** → 直接粘贴到 Issue 中。导出的 Markdown 报告会自动包含当前识别结果、脱敏后的 `VID_xxxx&PID_xxxx` 与 HID 集合签名（`UsagePage / Usage`、报表长度、Report ID），并**自动剔除序列号、蓝牙 MAC 地址与个人本地路径**。
+2. **补充说明**：注明**品牌、完整型号与连接方式**（蓝牙 / 2.4G 接收器 / 有线；如有接收器固件版本号请一并写上），以及官方驱动里看到的真实电量。
+3. **如无法打开程序，也可手动查看 `VID/PID`**：
+   - 打开「设备管理器」→ 右键外设「属性」→「详细信息」→ 下拉选择「硬件 ID」，仅复制 `VID_xxxx&PID_xxxx` 两段（或 PowerShell 运行 `pnputil /enum-devices /connected /bus USB`）。
+   - 手动收集时请**务必自行删除设备序列号、完整蓝牙 MAC 地址和个人本地路径**。
 
 ---
 
@@ -142,27 +159,38 @@ dotnet publish WirelessDeviceManagement.csproj -c Release -r win-x64 --self-cont
 ### 代码结构
 
 ```text
-├── Program.cs                 # 应用入口（单实例 Mutex、PerMonitorV2 高 DPI）
+├── Program.cs                 # 应用入口（单实例 Mutex、二次启动唤醒事件、PerMonitorV2 高 DPI）
 ├── Models/
 │   └── Peripheral.cs          # 外设数据模型与电量/来源状态枚举
 ├── Settings/
-│   └── LoginStartup.cs        # 当前用户开机自启注册表管理与路径同步
+│   ├── AppStrings.cs          # 中英文界面自动切换文本表（跟随 Windows 显示语言）
+│   ├── FirstLaunchSettings.cs # 首次手动启动引导完成标记持久化
+│   ├── LoginStartup.cs        # 当前用户开机自启注册表管理与路径同步
+│   └── UpdateChecker.cs       # 手动检查 GitHub Releases 更新（零后台联网）
 ├── Discovery/
 │   ├── WindowsDeviceApi.cs    # SetupAPI / CfgMgr32 Win32 API 封装与标准电量属性读取
-│   └── PeripheralDiscovery.cs # 通用发现管线（蓝牙、BLE GATT、HFP、Xbox、USB 分类与合并）
+│   ├── PeripheralDiscovery.cs # 通用发现管线（蓝牙、BLE GATT、HFP、Xbox、USB 分类与合并）
+│   └── DiagnosticExporter.cs  # 一键隐私脱敏 Markdown 诊断信息导出
 ├── Protocols/
 │   ├── HidTransport.cs        # hid.dll 底层通信、零写入集合检测与后台被动监听引擎
 │   ├── UsbBatteryReaders.cs   # USB HID 私有协议协调器与迈从 / Rainy75 协议
-│   ├── LogitechHidppReader.cs # 罗技 HID++ 2.0 权威白名单读取器
+│   ├── LogitechHidppReader.cs # 罗技 HID++ 2.0 权威白名单读取器（含 SoftwareId 轮换）
 │   ├── RazerReader.cs         # 雷蛇 OpenRazer 权威白名单读取器
-│   └── SonyControllerReader.cs# Sony DualSense / DS4 纯只读监听读取器
+│   ├── SonyControllerReader.cs# Sony DualSense / DS4 纯只读监听读取器
+│   ├── CompxMouseReader.cs    # VXE / ATK（Compx 17 字节协议）权威白名单读取器
+│   └── HyperXHeadsetReader.cs # HyperX Cloud Alpha Wireless 权威白名单读取器
 ├── Tray/
-│   ├── TrayController.cs      # 托盘生命周期、事件监听、统一左右键锚定与菜单交互
-│   ├── TrayTheme.cs           # 深浅色/高对比度配色、Win11 DWM 圆角与字体工具
+│   ├── TrayController.cs      # 托盘生命周期、事件监听、悬停状态机、唤醒与菜单交互
+│   ├── StartupGuide.cs        # 首次手动启动 Windows 原生 TaskDialog 引导
+│   ├── TrayHoverPopup.cs      # 极简 Fluent 托盘悬停全设备电量速览浮层
+│   ├── TrayTheme.cs           # 深浅色/高对比度配色、Win11 DWM 圆角与字体/矢量绘制工具
 │   ├── TrayIconFactory.cs     # 自适应深浅色任务栏的高 DPI 矢量托盘图标
 │   └── DeviceMenuItem.cs      # 现代 Fluent 双行设备项、矢量电池符号与自绘渲染器
+├── assets/
+│   ├── app.ico                # 嵌入可执行文件的多分辨率 Fluent 应用图标
+│   └── preview.png            # 界面预览图
 └── tests/
-    └── ReceiverStatusChecks.cs# 协议解析、零写入保护、分类逻辑与菜单布局回归测试
+    └── ReceiverStatusChecks.cs# 协议解析、零写入保护、分类逻辑、双语与 UI 回归测试
 ```
 
 ### 参考资料

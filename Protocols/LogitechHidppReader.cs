@@ -18,9 +18,10 @@ internal static class LogitechHidppReader
     private const int LongReportLength = 20;
     private const ushort VendorUsagePage = 0xFF00;
     private const ushort LongReportUsage = 0x0002;
-    private const byte SoftwareId = 0x0A;
+    private const byte DefaultSoftwareId = 0x0A;
     private const byte DirectDeviceIndex = 0xFF;
     private const byte PingMarker = 0xAA;
+    private static int softwareIdCounter;
     private const byte Hidpp20ErrorFeature = 0xFF;
     private const byte Hidpp10ErrorSubId = 0x8F;
     private const ushort FeatureDeviceName = 0x0005;
@@ -206,10 +207,11 @@ internal static class LogitechHidppReader
     {
         var connection = isDirect ? "USB" : spec.ConnectionLabel;
         var cacheKey = $"{deviceId}#{index}";
-        if (unsupported.ContainsKey(cacheKey))
+        // A receiver slot can be paired to a different device while the USB instance stays connected.
+        if (isDirect && unsupported.ContainsKey(cacheKey))
             return null;
 
-        if (cache.TryGetValue(cacheKey, out var cached))
+        if (isDirect && cache.TryGetValue(cacheKey, out var cached))
         {
             var reading = await QueryBatteryAsync(session, index, cached.BatteryKind, cached.BatteryFeatureIndex, token)
                 .ConfigureAwait(false);
@@ -237,7 +239,7 @@ internal static class LogitechHidppReader
 
         if (batteryKind == BatteryFeatureKind.None)
         {
-            if (unified.ExplicitUnsupported && status.ExplicitUnsupported && voltage.ExplicitUnsupported)
+            if (isDirect && unified.ExplicitUnsupported && status.ExplicitUnsupported && voltage.ExplicitUnsupported)
                 unsupported[cacheKey] = 1;
             return null;
         }
@@ -250,7 +252,8 @@ internal static class LogitechHidppReader
             ? !string.IsNullOrWhiteSpace(usbProductName) ? usbProductName : spec.DisplayName
             : $"{spec.DisplayName} 设备 #{index}";
         var (name, kind) = await QueryDeviceIdentityAsync(session, index, fallbackName, token).ConfigureAwait(false);
-        cache[cacheKey] = new CachedSlot(name, kind, batteryKind, batteryIndex);
+        if (isDirect)
+            cache[cacheKey] = new CachedSlot(name, kind, batteryKind, batteryIndex);
         return ToPeripheral(name, connection, kind, batteryReading.Value);
     }
 
@@ -263,17 +266,21 @@ internal static class LogitechHidppReader
 
     private static async Task<bool> PingHidpp20Async(ILogitechSession session, byte deviceIndex, CancellationToken token)
     {
-        var reply = await SendCommandAsync(session, deviceIndex, 0x00, 0x01, [0x00, 0x00, PingMarker], token)
+        byte swId = NextSoftwareId(ref softwareIdCounter);
+        var reply = await SendCommandAsync(session, deviceIndex, 0x00, 0x01, [0x00, 0x00, PingMarker], token, swId)
             .ConfigureAwait(false);
-        return reply is not null && IsValidPingReply(reply, deviceIndex, PingMarker);
+        return reply is not null && IsValidPingReply(reply, deviceIndex, PingMarker, swId);
     }
 
-    internal static bool IsValidPingReply(ReadOnlySpan<byte> reply, byte deviceIndex, byte pingMarker) =>
+    internal static byte NextSoftwareId(ref int counter) =>
+        (byte)((uint)(Interlocked.Increment(ref counter) - 1) % 15 + 1);
+
+    internal static bool IsValidPingReply(ReadOnlySpan<byte> reply, byte deviceIndex, byte pingMarker, byte softwareId = DefaultSoftwareId) =>
         reply.Length >= 7 &&
         reply[0] is ShortReportId or LongReportId &&
         reply[1] == deviceIndex &&
         reply[2] == 0x00 &&
-        reply[3] == ((0x01 << 4) | SoftwareId) &&
+        reply[3] == ((0x01 << 4) | softwareId) &&
         reply[4] >= 2 &&
         reply[6] == pingMarker;
 
@@ -341,13 +348,14 @@ internal static class LogitechHidppReader
     }
 
     private static async Task<byte[]?> SendCommandAsync(ILogitechSession session, byte deviceIndex, byte featureIndex,
-        byte functionId, byte[] parameters, CancellationToken token)
+        byte functionId, byte[] parameters, CancellationToken token, byte? explicitSoftwareId = null)
     {
+        byte swId = explicitSoftwareId ?? NextSoftwareId(ref softwareIdCounter);
         var request = new byte[LongReportLength];
         request[0] = LongReportId;
         request[1] = deviceIndex;
         request[2] = featureIndex;
-        byte functionAndSw = (byte)((functionId << 4) | SoftwareId);
+        byte functionAndSw = (byte)((functionId << 4) | swId);
         request[3] = functionAndSw;
         parameters.AsSpan(0, Math.Min(parameters.Length, LongReportLength - 4)).CopyTo(request.AsSpan(4));
 

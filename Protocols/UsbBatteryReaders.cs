@@ -43,12 +43,16 @@ internal static class UsbBatteryReaders
 
     internal static bool HasDedicatedReader(string deviceId, string? productName = null) =>
         FindProfile(deviceId, productName) is not null ||
-        LogitechHidppReader.IsKnownReceiver(deviceId);
+        LogitechHidppReader.IsKnownReceiver(deviceId) ||
+        CompxMouseReader.FindCompatibleDevice(deviceId, productName) is not null ||
+        HyperXHeadsetReader.FindCompatibleDevice(deviceId, productName) is not null;
 
     internal static bool IsDedicatedReceiver(string deviceId, string? productName) =>
         FindProfile(deviceId, productName) is { IsReceiver: true } ||
         LogitechHidppReader.IsKnownReceiver(deviceId) ||
-        RazerReader.FindCompatibleDevice(deviceId, productName) is { IsReceiver: true };
+        RazerReader.FindCompatibleDevice(deviceId, productName) is { IsReceiver: true } ||
+        CompxMouseReader.FindCompatibleDevice(deviceId, productName) is { IsReceiver: true } ||
+        HyperXHeadsetReader.FindCompatibleDevice(deviceId, productName) is not null;
 
     internal static void StopBackgroundListeners()
     {
@@ -77,12 +81,16 @@ internal static class UsbBatteryReaders
         var profileTask = Task.WhenAll(devices.Select(device => ReadDeviceAsync(device.Instance, device.Id, device.Paths, cancellationToken)));
         var logitechTask = LogitechHidppReader.ReadAsync(allHidPaths, cancellationToken);
         var razerTask = RazerReader.ReadAsync(allHidPaths, cancellationToken);
+        var compxTask = CompxMouseReader.ReadAsync(allHidPaths, cancellationToken);
+        var hyperxTask = HyperXHeadsetReader.ReadAsync(allHidPaths, cancellationToken);
         var sonyReadings = SonyControllerReader.Read(allHidPaths);
-        await Task.WhenAll(profileTask, logitechTask, razerTask).ConfigureAwait(false);
+        await Task.WhenAll(profileTask, logitechTask, razerTask, compxTask, hyperxTask).ConfigureAwait(false);
 
         return (await profileTask.ConfigureAwait(false)).OfType<UsbDeviceReading>()
             .Concat(await logitechTask.ConfigureAwait(false))
             .Concat(await razerTask.ConfigureAwait(false))
+            .Concat(await compxTask.ConfigureAwait(false))
+            .Concat(await hyperxTask.ConfigureAwait(false))
             .Concat(sonyReadings)
             .ToArray();
     }
@@ -112,10 +120,7 @@ internal static class UsbBatteryReaders
         if (profile.ReadOnly && profile.PassiveParser is not null && profile.PassiveInputLength is int expectedLength)
         {
             EnsurePassiveListener(id, profile, paths, expectedLength);
-            BatteryReading? cachedReading = null;
-            if (PassiveReadingCache.TryGetValue(id, out var cached) &&
-                DateTimeOffset.UtcNow - cached.SeenAt <= PassiveCacheLifetime)
-                cachedReading = cached.Reading;
+            var cachedReading = GetFreshPassiveReading(id, DateTimeOffset.UtcNow);
             return ToPeripheral(profile, cachedReading) is Peripheral passivePeripheral
                 ? new UsbDeviceReading(id, passivePeripheral)
                 : null;
@@ -159,16 +164,23 @@ internal static class UsbBatteryReaders
         var parser = profile.PassiveParser!;
         var listener = new HidTransport.PassiveHidListener(paths, profile.UsagePage, profile.Usage, inputLength, frame =>
         {
-            if (parser(frame) is not BatteryReading reading)
-                return;
-            bool changed = !PassiveReadingCache.TryGetValue(id, out var previous) || previous.Reading != reading;
-            PassiveReadingCache[id] = (reading, DateTimeOffset.UtcNow);
-            if (changed)
+            if (parser(frame) is BatteryReading reading && StorePassiveReading(id, reading, DateTimeOffset.UtcNow))
                 ReadingUpdated?.Invoke();
         });
         if (!PassiveListeners.TryAdd(id, listener))
             listener.Dispose();
     }
+
+    internal static bool StorePassiveReading(string id, BatteryReading reading, DateTimeOffset now)
+    {
+        bool changed = GetFreshPassiveReading(id, now) != reading;
+        PassiveReadingCache[id] = (reading, now);
+        return changed;
+    }
+
+    private static BatteryReading? GetFreshPassiveReading(string id, DateTimeOffset now) =>
+        PassiveReadingCache.TryGetValue(id, out var cached) && now - cached.SeenAt <= PassiveCacheLifetime
+            ? cached.Reading : null;
 
     internal static UsbProfile? FindProfile(string instanceId, string? product) =>
         Profiles.FirstOrDefault(profile => MatchesUsbDevice(instanceId, profile.Id) &&
@@ -201,6 +213,15 @@ internal static class UsbBatteryReaders
 
     internal static Peripheral? ToPeripheral(UsbProfile profile, BatteryReading? reading, string? reason = null)
     {
+        if (reading is null && profile is { IsReceiver: true, PassiveParser: not null })
+        {
+            return new Peripheral($"{profile.Name} 接收器", "USB 接收器", null, profile.Kind)
+            {
+                ReceiverStatus = ReceiverLink.Unconfirmed,
+                StatusDetail = "接收器已插入，暂时未收到键盘状态。",
+            };
+        }
+
         if (profile.IsReceiver && profile.Kind == PeripheralKind.Headphones && reading is not { Online: true })
         {
             bool offline = reading is { Online: false };

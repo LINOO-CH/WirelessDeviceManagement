@@ -17,7 +17,13 @@ internal sealed class TrayController : Forms.ApplicationContext
 {
     private const int PollIntervalMs = 15_000;
     private const int ConnectionDebounceMs = 250;
+    internal const int HoverShowDelayMs = 200;
+    internal const int HoverPollIntervalMs = 50;
+    internal const int HoverLeaveGraceMs = 90;
+    private const int VkEscape = 0x1B;
     private const string UsbSelector = "System.Devices.InterfaceClassGuid:=\"{A5DCBF10-6530-11D2-901F-00C04FB951ED}\" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True";
+
+    internal enum HoverDecision { KeepWaiting, Show, KeepVisible, Hide }
 
     private readonly FluentContextMenu menu = new()
     {
@@ -28,66 +34,96 @@ internal sealed class TrayController : Forms.ApplicationContext
         DropShadowEnabled = true,
         Padding = new Forms.Padding(6, 6, 6, 6),
     };
-    private readonly MenuHeaderItem headerItem = new("外设电量", "正在扫描…");
-    private readonly ActionMenuItem refreshItem = new("立即刷新", "\uE72C");
-    private readonly ActionMenuItem startupItem = new("开机自动启动", "\uE7B5");
-    private readonly ActionMenuItem exitItem = new("退出", "\uE7E8");
+    private readonly MenuHeaderItem headerItem = new(AppStrings.AppTitle, AppStrings.Scanning);
+    private readonly ActionMenuItem refreshItem = new(AppStrings.ActionRefresh, "\uE72C");
+    private readonly ActionMenuItem startupItem = new(AppStrings.ActionStartup, "\uE7B5");
+    private readonly ActionMenuItem diagnosticsItem = new(AppStrings.ActionCopyDiagnostics, "\uE8C8");
+    private readonly ActionMenuItem updateItem = new(AppStrings.ActionCheckUpdates, "\uE895");
+    private readonly ActionMenuItem exitItem = new(AppStrings.ActionExit, "\uE7E8");
     private readonly Forms.ToolStripSeparator optionsDivider = new() { Margin = new Forms.Padding(0, 4, 0, 4) };
     private readonly Forms.Timer refreshTimer = new();
+    private readonly Forms.Timer hoverTimer = new() { Interval = HoverPollIntervalMs };
+    private readonly Forms.Timer diagnosticsResetTimer = new() { Interval = 2_500 };
+    private readonly TrayHoverPopup hoverPopup = new();
     private readonly CancellationTokenSource shutdown = new();
     private readonly List<DeviceWatcher> connectionWatchers = [];
     private readonly Forms.NotifyIcon icon;
+    private EventWaitHandle? activationEvent;
+    private RegisteredWaitHandle? activationWaitHandle;
     private System.Drawing.Icon? currentTrayIcon;
     private IReadOnlyList<Peripheral>? displayedDevices;
     private Point? lastMenuAnchor;
     private Forms.ToolStripItem? lastClickedItem;
+    private bool trackingHover;
+    private long hoverEnterTick;
+    private long? hoverLeaveTick;
+    private Point lastTrayHoverPoint;
     private bool refreshing;
+    private bool copyingDiagnostics;
+    private bool checkingUpdates;
     private bool connectionChangedDuringRefresh;
     private volatile bool stopping;
 
-    public TrayController() : this(PeripheralDiscovery.ReadAsync, LoginStartup.Initialize, LoginStartup.SetEnabled) { }
+    public TrayController() : this(PeripheralDiscovery.ReadAsync, LoginStartup.Initialize, LoginStartup.SetEnabled,
+        FirstLaunchSettings.TryMarkShown, Program.ActivationEventName) { }
 
     internal TrayController(Func<CancellationToken, Task<IReadOnlyList<Peripheral>>> discover,
-        Func<bool> initializeStartup, Action<bool> setStartup)
+        Func<bool> initializeStartup, Action<bool> setStartup, Func<bool>? tryMarkWelcomeShown = null,
+        string? activationEventName = null)
     {
         menu.Items.Add(headerItem);
-        menu.Items.Add(new EmptyStateMenuItem("正在读取已连接设备…"));
+        menu.Items.Add(new EmptyStateMenuItem(AppStrings.LoadingDevices));
         menu.Items.Add(optionsDivider);
         menu.Items.Add(refreshItem);
         menu.Items.Add(startupItem);
+        menu.Items.Add(diagnosticsItem);
+        menu.Items.Add(updateItem);
         menu.Items.Add(exitItem);
 
         menu.HandleCreated += (_, _) => ApplyMenuTheme();
-        menu.Opening += (_, _) => ApplyMenuTheme();
+        menu.Opening += (_, _) =>
+        {
+            HideHoverPopup();
+            ApplyMenuTheme();
+        };
         menu.MouseDown += (_, e) => lastClickedItem = menu.GetItemAt(e.Location);
         menu.ItemClicked += (_, e) => lastClickedItem = e.ClickedItem;
         menu.Closing += OnMenuClosing;
         refreshTimer.Tick += async (_, _) => await RefreshMenuAsync(discover);
+        hoverTimer.Tick += OnHoverTimerTick;
+        diagnosticsResetTimer.Tick += (_, _) => ResetDiagnosticsLabel();
         refreshItem.Click += (_, _) => RequestImmediateRefresh();
+        diagnosticsItem.Click += async (_, _) => await CopyDiagnosticsAsync();
+        updateItem.Click += async (_, _) => await CheckUpdatesAsync();
         exitItem.Click += (_, _) => ExitThread();
 
         currentTrayIcon = TrayIconFactory.Create(null);
         icon = new Forms.NotifyIcon
         {
             Icon = currentTrayIcon,
-            Text = "无线设备",
+            Text = "",
         };
+        icon.MouseMove += OnIconMouseMove;
+        icon.MouseDown += OnIconMouseDown;
         icon.MouseUp += OnIconMouseUp;
         startupItem.Click += (_, _) => SetStartup(!startupItem.Checked, setStartup);
 
+        bool startupSettingsReady = false;
         try
         {
             startupItem.Checked = initializeStartup();
+            startupSettingsReady = true;
         }
         catch (Exception ex) when (IsSettingsError(ex))
         {
-            startupItem.ToolTipText = "无法读取或保存开机启动设置";
+            startupItem.ToolTipText = AppStrings.StartupLoadError;
         }
 
         icon.Visible = true;
         // Keep a native handle available for dispatching watcher events on the tray thread.
         _ = menu.Handle;
         ApplyMenuTheme();
+        RegisterActivationListener(activationEventName);
         UsbBatteryReaders.ReadingUpdated += OnPassiveReadingUpdated;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         WatchConnections(PeripheralDiscovery.ConnectedBluetoothSelector(lowEnergy: false),
@@ -96,6 +132,18 @@ internal sealed class TrayController : Forms.ApplicationContext
             DeviceInformationKind.AssociationEndpoint, PeripheralDiscovery.IsConnected);
         WatchConnections(UsbSelector, DeviceInformationKind.DeviceInterface, "System.Devices.InterfaceEnabled");
         ScheduleRefresh(1);
+        if (startupSettingsReady && tryMarkWelcomeShown is not null)
+        {
+            PostUiAction(() =>
+            {
+                if (!stopping &&
+                    StartupGuide.OfferStartupOptIn(startupItem.Checked, tryMarkWelcomeShown, StartupGuide.Prompt) &&
+                    !stopping)
+                {
+                    SetStartup(true, setStartup);
+                }
+            });
+        }
     }
 
     private async Task RefreshMenuAsync(Func<CancellationToken, Task<IReadOnlyList<Peripheral>>> discover)
@@ -113,7 +161,7 @@ internal sealed class TrayController : Forms.ApplicationContext
             if (!stopping && (displayedDevices is null || !devices.SequenceEqual(displayedDevices)))
             {
                 displayedDevices = devices;
-                SetDeviceRows(devices, "没有已连接的外设");
+                SetDeviceRows(devices, AppStrings.NoDevices);
                 UpdateTrayAppearance(devices);
             }
         }
@@ -123,7 +171,7 @@ internal sealed class TrayController : Forms.ApplicationContext
             displayedDevices = null;
             if (!stopping)
             {
-                SetDeviceRows([], "暂时无法读取设备");
+                SetDeviceRows([], AppStrings.ReadError);
                 UpdateTrayAppearance(null);
             }
         }
@@ -187,6 +235,10 @@ internal sealed class TrayController : Forms.ApplicationContext
                 UpdateTrayAppearance(displayedDevices);
             });
         }
+        else if (e.Category == UserPreferenceCategory.Desktop)
+        {
+            PostUiAction(() => hoverPopup.UpdateDevices(displayedDevices));
+        }
     }
 
     private void ApplyMenuTheme()
@@ -201,6 +253,7 @@ internal sealed class TrayController : Forms.ApplicationContext
         if (menu.IsHandleCreated)
             TrayTheme.ApplyWindowFrame(menu.Handle, palette);
         menu.Invalidate();
+        hoverPopup.ApplyTheme();
     }
 
     private void PostUiAction(Action action)
@@ -216,12 +269,92 @@ internal sealed class TrayController : Forms.ApplicationContext
         catch (ObjectDisposedException) when (stopping || menu.IsDisposed) { }
     }
 
+    private void OnIconMouseMove(object? sender, Forms.MouseEventArgs e)
+    {
+        if (stopping || menu.Visible)
+        {
+            HideHoverPopup();
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        lastTrayHoverPoint = Forms.Cursor.Position;
+        hoverLeaveTick = null;
+
+        if (!trackingHover)
+        {
+            trackingHover = true;
+            hoverEnterTick = now;
+            hoverTimer.Start();
+        }
+    }
+
+    private void OnIconMouseDown(object? sender, Forms.MouseEventArgs e) => HideHoverPopup();
+
     private void OnIconMouseUp(object? sender, Forms.MouseEventArgs e)
     {
         if (stopping || e.Button is not (Forms.MouseButtons.Left or Forms.MouseButtons.Right))
             return;
 
+        HideHoverPopup();
         ShowTrayMenu(Forms.Cursor.Position);
+    }
+
+    private void OnHoverTimerTick(object? sender, EventArgs e)
+    {
+        if (stopping || menu.Visible || (hoverPopup.Visible && (GetAsyncKeyState(VkEscape) & 0x8000) != 0))
+        {
+            HideHoverPopup();
+            return;
+        }
+
+        switch (EvaluateHoverState(hoverPopup.Visible, Forms.Cursor.Position, lastTrayHoverPoint,
+            hoverEnterTick, Environment.TickCount64, ref hoverLeaveTick))
+        {
+            case HoverDecision.Show:
+                hoverPopup.ShowAt(lastTrayHoverPoint, displayedDevices);
+                break;
+            case HoverDecision.Hide:
+                HideHoverPopup();
+                break;
+        }
+    }
+
+    internal static HoverDecision EvaluateHoverState(
+        bool isVisible,
+        Point currentCursor,
+        Point lastTrayPoint,
+        long hoverEnterTick,
+        long nowTick,
+        ref long? hoverLeaveTick)
+    {
+        bool cursorMoved = currentCursor != lastTrayPoint;
+        if (cursorMoved)
+        {
+            int dx = Math.Abs(currentCursor.X - lastTrayPoint.X);
+            int dy = Math.Abs(currentCursor.Y - lastTrayPoint.Y);
+            long leaveTick = hoverLeaveTick ?? nowTick;
+            hoverLeaveTick = leaveTick;
+            if (nowTick - leaveTick >= HoverLeaveGraceMs || dx > 48 || dy > 48)
+                return HoverDecision.Hide;
+            return isVisible ? HoverDecision.KeepVisible : HoverDecision.KeepWaiting;
+        }
+
+        hoverLeaveTick = null;
+        if (isVisible)
+            return HoverDecision.KeepVisible;
+
+        return nowTick - hoverEnterTick >= HoverShowDelayMs
+            ? HoverDecision.Show
+            : HoverDecision.KeepWaiting;
+    }
+
+    private void HideHoverPopup()
+    {
+        trackingHover = false;
+        hoverLeaveTick = null;
+        hoverTimer.Stop();
+        hoverPopup.HidePopup();
     }
 
     private void ShowTrayMenu(Point anchor)
@@ -248,7 +381,126 @@ internal sealed class TrayController : Forms.ApplicationContext
     }
 
     internal bool ShouldKeepMenuOpen(Forms.ToolStripItem? clickedItem) =>
-        clickedItem is DeviceMenuItem || clickedItem == refreshItem || clickedItem == startupItem;
+        clickedItem is DeviceMenuItem ||
+        clickedItem == refreshItem ||
+        clickedItem == startupItem ||
+        clickedItem == diagnosticsItem ||
+        clickedItem == updateItem;
+
+    private void RegisterActivationListener(string? eventName)
+    {
+        if (string.IsNullOrWhiteSpace(eventName))
+            return;
+
+        try
+        {
+            activationEvent = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
+            activationWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                activationEvent,
+                (_, _) => PostUiAction(ShowTrayMenuFromActivation),
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or SecurityException)
+        {
+            activationEvent?.Dispose();
+            activationEvent = null;
+        }
+    }
+
+    private void ShowTrayMenuFromActivation()
+    {
+        if (stopping)
+            return;
+
+        HideHoverPopup();
+        var workingArea = Forms.Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1040);
+        ShowTrayMenu(CalculateActivationAnchor(workingArea, menu.DeviceDpi));
+    }
+
+    internal static Point CalculateActivationAnchor(Rectangle workingArea, int dpi) =>
+        new(workingArea.Right - TrayTheme.Scale(36, dpi), workingArea.Bottom + TrayTheme.Scale(4, dpi));
+
+    private async Task CopyDiagnosticsAsync()
+    {
+        if (stopping || copyingDiagnostics)
+            return;
+
+        copyingDiagnostics = true;
+        diagnosticsResetTimer.Stop();
+        diagnosticsItem.Enabled = false;
+        menu.Invalidate();
+        try
+        {
+            var snapshot = displayedDevices;
+            var report = await Task.Run(() => DiagnosticExporter.CollectAndBuildReport(snapshot), shutdown.Token);
+            if (stopping)
+                return;
+
+            Forms.Clipboard.SetText(report);
+            diagnosticsItem.Text = AppStrings.ActionDiagnosticsCopied;
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!stopping)
+                diagnosticsItem.Text = AppStrings.ActionDiagnosticsFailed;
+        }
+        finally
+        {
+            copyingDiagnostics = false;
+            if (!stopping)
+            {
+                diagnosticsItem.Enabled = true;
+                menu.Invalidate();
+                diagnosticsResetTimer.Start();
+            }
+        }
+    }
+
+    private void ResetDiagnosticsLabel()
+    {
+        diagnosticsResetTimer.Stop();
+        if (stopping)
+            return;
+
+        diagnosticsItem.Text = AppStrings.ActionCopyDiagnostics;
+        menu.Invalidate();
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (stopping || checkingUpdates)
+            return;
+
+        checkingUpdates = true;
+        updateItem.Enabled = false;
+        updateItem.Text = AppStrings.ActionCheckingUpdates;
+        menu.Invalidate();
+        UpdateChecker.UpdateCheckResult? result = null;
+        try
+        {
+            result = await UpdateChecker.CheckLatestAsync(shutdown.Token);
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        finally
+        {
+            checkingUpdates = false;
+            if (!stopping)
+            {
+                updateItem.Enabled = true;
+                updateItem.Text = AppStrings.ActionCheckUpdates;
+                menu.Invalidate();
+            }
+        }
+
+        if (!stopping && result is not null)
+        {
+            menu.Close();
+            UpdateChecker.ShowResultDialog(result);
+        }
+    }
 
     internal static Point CalculateMenuPosition(Point anchor, Size menuSize, Rectangle workingArea, int dpi)
     {
@@ -299,7 +551,7 @@ internal sealed class TrayController : Forms.ApplicationContext
     private void UpdateRefreshItemState(bool isRefreshing)
     {
         refreshItem.Enabled = !isRefreshing;
-        refreshItem.Text = isRefreshing ? "正在刷新…" : "立即刷新";
+        refreshItem.Text = isRefreshing ? AppStrings.Refreshing : AppStrings.ActionRefresh;
         UpdateHeaderSubtitle(isRefreshing);
         menu.Invalidate();
     }
@@ -310,14 +562,14 @@ internal sealed class TrayController : Forms.ApplicationContext
     internal static string FormatHeaderSubtitle(IReadOnlyList<Peripheral>? devices, bool isRefreshing)
     {
         if (isRefreshing)
-            return "正在刷新…";
+            return AppStrings.Refreshing;
         if (devices is null)
-            return "读取异常";
+            return AppStrings.ReadErrorSubtitle;
         if (devices.Count == 0)
-            return "暂无外设";
+            return AppStrings.NoDevicesSubtitle;
 
         int online = CountOnlinePeripherals(devices);
-        return online > 0 ? $"{online} 台已连接" : "仅检测到接收器";
+        return online > 0 ? AppStrings.FormatConnectedCount(online) : AppStrings.ReceiverOnly;
     }
 
     private void UpdateHeaderSubtitle(bool isRefreshing) =>
@@ -328,34 +580,17 @@ internal sealed class TrayController : Forms.ApplicationContext
         if (stopping)
             return;
 
-        icon.Text = FormatTrayTooltip(devices);
+        icon.Text = "";
         var nextIcon = TrayIconFactory.Create(devices);
         var previous = currentTrayIcon;
         currentTrayIcon = nextIcon;
         icon.Icon = nextIcon;
         previous?.Dispose();
+        hoverPopup.UpdateDevices(devices);
     }
 
-    internal static string FormatTrayTooltip(IReadOnlyList<Peripheral>? devices)
-    {
-        const int maxLength = 63;
-        if (devices is null)
-            return "无线设备";
-        if (devices.Count == 0)
-            return "无线设备 — 没有已连接的外设";
-
-        int onlineCount = CountOnlinePeripherals(devices);
-        var withBattery = devices.FirstOrDefault(device => device.Battery.HasValue);
-        string text = withBattery is not null
-            ? onlineCount <= 1
-                ? $"{withBattery.Name}: {withBattery.BatteryText}"
-                : $"{withBattery.Name}: {withBattery.BatteryText}（共 {onlineCount} 台）"
-            : onlineCount > 0
-                ? $"无线设备 — 已连接 {onlineCount} 台外设"
-                : "无线设备 — 仅检测到接收器";
-
-        return text.Length <= maxLength ? text : text[..(maxLength - 1)] + "…";
-    }
+    internal static string FormatTrayTooltip(IReadOnlyList<Peripheral>? devices) =>
+        AppStrings.FormatTrayTooltip(devices);
 
     private void ScheduleRefresh(int interval)
     {
@@ -393,6 +628,9 @@ internal sealed class TrayController : Forms.ApplicationContext
 
     private void SetStartup(bool enabled, Action<bool> setStartup)
     {
+        if (stopping)
+            return;
+
         try
         {
             setStartup(enabled);
@@ -401,7 +639,7 @@ internal sealed class TrayController : Forms.ApplicationContext
         }
         catch (Exception ex) when (IsSettingsError(ex))
         {
-            Forms.MessageBox.Show("无法保存开机启动设置。", "无线设备", Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Warning);
+            Forms.MessageBox.Show(AppStrings.StartupSaveError, AppStrings.TrayFallbackName, Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Warning);
         }
     }
 
@@ -416,6 +654,14 @@ internal sealed class TrayController : Forms.ApplicationContext
             UsbBatteryReaders.ReadingUpdated -= OnPassiveReadingUpdated;
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             UsbBatteryReaders.StopBackgroundListeners();
+            HideHoverPopup();
+            activationWaitHandle?.Unregister(null);
+            activationWaitHandle = null;
+            activationEvent?.Dispose();
+            activationEvent = null;
+            diagnosticsResetTimer.Dispose();
+            hoverTimer.Dispose();
+            hoverPopup.Dispose();
             refreshTimer.Dispose();
             shutdown.Cancel();
             shutdown.Dispose();
@@ -427,6 +673,8 @@ internal sealed class TrayController : Forms.ApplicationContext
                 if (watcher.Status is DeviceWatcherStatus.Started or DeviceWatcherStatus.EnumerationCompleted)
                     watcher.Stop();
             }
+            icon.MouseMove -= OnIconMouseMove;
+            icon.MouseDown -= OnIconMouseDown;
             icon.MouseUp -= OnIconMouseUp;
             icon.Visible = false;
             icon.Dispose();
@@ -440,4 +688,7 @@ internal sealed class TrayController : Forms.ApplicationContext
     [DllImport("user32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern short GetAsyncKeyState(int vKey);
 }

@@ -111,10 +111,12 @@ internal static class TrayTheme
 
     public static int Scale(int value, int dpi) => (value * dpi + 48) / 96;
 
-    public static Font CreateUiFont(float sizePoints, FontStyle style = FontStyle.Regular)
+    public static Font CreateUiFont(float sizePoints, FontStyle style = FontStyle.Regular, int? dpi = null)
     {
         var family = SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Segoe UI";
-        return new Font(family, sizePoints, style, GraphicsUnit.Point);
+        return dpi is int targetDpi
+            ? new Font(family, sizePoints * targetDpi / 72f, style, GraphicsUnit.Pixel)
+            : new Font(family, sizePoints, style, GraphicsUnit.Point);
     }
 
     public static Font CreateGlyphFont(int pixels)
@@ -160,6 +162,61 @@ internal static class TrayTheme
         { Battery: > 50 } => palette.BatteryGood,
         _ => palette.BatteryUnknown,
     };
+
+    public static string DeviceGlyph(PeripheralKind kind) => kind switch
+    {
+        PeripheralKind.Mouse => "\uE962",
+        PeripheralKind.Keyboard => "\uE765",
+        PeripheralKind.Headphones => "\uE7F6",
+        PeripheralKind.Gamepad => "\uE7FC",
+        _ => "\uE8CE",
+    };
+
+    public static void DrawBatterySymbol(Graphics g, RectangleF bounds, Peripheral device, Color accent, TrayPalette palette, int dpi)
+    {
+        float scale = dpi / 96f;
+        float stroke = Math.Max(1.25f, 1.35f * scale);
+        float nubGap = Math.Max(1f, 1.2f * scale);
+        float nubWidth = Math.Max(2f, 2.3f * scale);
+        float nubHeight = Math.Max(4f, bounds.Height * 0.44f);
+        float bodyWidth = Math.Max(8f, bounds.Width - nubGap - nubWidth);
+        float radius = Math.Max(2f, 2.8f * scale);
+
+        var bodyRect = new RectangleF(bounds.Left + stroke / 2f, bounds.Top + stroke / 2f,
+            bodyWidth - stroke, bounds.Height - stroke);
+        var outlineColor = device.Battery.HasValue
+            ? Color.FromArgb(205, accent)
+            : palette.BatteryUnknown;
+
+        using (var bodyPath = CreateRoundedRect(bodyRect, radius))
+        using (var bgBrush = new SolidBrush(palette.Track))
+        using (var borderPen = new Pen(outlineColor, stroke))
+        {
+            if (device.Battery.HasValue)
+                g.FillPath(bgBrush, bodyPath);
+            g.DrawPath(borderPen, bodyPath);
+        }
+
+        var nubRect = new RectangleF(bounds.Left + bodyWidth + nubGap,
+            bounds.Top + (bounds.Height - nubHeight) / 2f, nubWidth, nubHeight);
+        using (var nubPath = CreateRoundedRect(nubRect, Math.Max(0.8f, nubWidth / 2f)))
+        using (var nubBrush = new SolidBrush(outlineColor))
+        {
+            g.FillPath(nubBrush, nubPath);
+        }
+
+        if (device.Battery is int percent && percent > 0)
+        {
+            float inset = stroke + Math.Max(1.1f, 1.2f * scale);
+            float innerWidth = Math.Max(0f, bodyRect.Width - inset * 2f + stroke);
+            float innerHeight = Math.Max(2f, bodyRect.Height - inset * 2f + stroke);
+            float fillWidth = Math.Min(innerWidth, Math.Max(Math.Min(innerWidth, 2.6f * scale), innerWidth * Math.Clamp(percent, 0, 100) / 100f));
+            var fillRect = new RectangleF(bounds.Left + inset, bounds.Top + inset, fillWidth, innerHeight);
+            using var fillPath = CreateRoundedRect(fillRect, Math.Max(1f, 1.4f * scale));
+            using var fillBrush = new SolidBrush(accent);
+            g.FillPath(fillBrush, fillPath);
+        }
+    }
 
     private static bool ReadPersonalizeBool(string valueName, bool defaultValue)
     {

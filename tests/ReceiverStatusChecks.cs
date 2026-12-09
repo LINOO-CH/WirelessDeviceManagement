@@ -1,6 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using WirelessDeviceManagement;
+
+// Lock UI strings to Chinese for existing assertions so CI passes identically on en-US and zh-CN runners.
+AppStrings.OverrideChinese = true;
 
 const string sharedReceiver = @"USB\VID_291D&PID_385D\TEST";
 var v9Pro = UsbBatteryReaders.FindProfile(sharedReceiver, "MCHOSE V9 PRO");
@@ -57,7 +61,8 @@ Expect(missingItem.ToolTipText is string missingTooltip && missingTooltip.Contai
     "an unknown battery shows the reason without a reading source");
 
 var rainyWired = UsbBatteryReaders.FindProfile(@"USB\VID_36B0&PID_3075\TEST", null);
-var rainyDongle = UsbBatteryReaders.FindProfile(@"USB\VID_36B0&PID_3071\TEST", null);
+const string rainyReceiverId = @"USB\VID_36B0&PID_3071\TEST";
+var rainyDongle = UsbBatteryReaders.FindProfile(rainyReceiverId, null);
 Expect(rainyWired is { ReadOnly: true } && rainyDongle is { ReadOnly: true }, "passive Rainy75 profiles are explicitly read-only");
 Expect(v9Pro is { ReadOnly: false } && turbo is { ReadOnly: false }, "active query profiles request read-write access");
 
@@ -107,6 +112,43 @@ Expect(!PeripheralDiscovery.IsUnreportedXInputBattery([new(0u, 0u, 0, 0), new(0u
 Expect(LoginStartup.TryFormatCommand(@"C:\Tools\WirelessDeviceManagement.exe") == "\"C:\\Tools\\WirelessDeviceManagement.exe\"", "valid startup path");
 Expect(LoginStartup.TryFormatCommand(@"C:\Program Files\dotnet\dotnet.exe") is null, "reject dotnet.exe startup path");
 Expect(LoginStartup.TryFormatCommand(@"relative\app.exe") is null, "reject relative startup path");
+
+string welcomeTestKey = $@"Software\WirelessDeviceManagement.Tests.{Guid.NewGuid():N}";
+string existingUserWelcomeKey = $@"Software\WirelessDeviceManagement.Tests.{Guid.NewGuid():N}";
+try
+{
+    using var welcomeSettings = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(welcomeTestKey);
+    using var existingUserSettings = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(existingUserWelcomeKey);
+    int prompts = 0;
+    bool TryMarkWelcome() => FirstLaunchSettings.TryMarkShown(welcomeSettings);
+    bool DeclineStartup()
+    {
+        prompts++;
+        return false;
+    }
+
+    Expect(!StartupGuide.OfferStartupOptIn(startupEnabled: true, () => FirstLaunchSettings.TryMarkShown(existingUserSettings), DeclineStartup) && prompts == 0,
+        "an app already configured to launch at sign-in stays silent");
+    Expect(!StartupGuide.OfferStartupOptIn(startupEnabled: false, () => FirstLaunchSettings.TryMarkShown(existingUserSettings), DeclineStartup) && prompts == 0,
+        "an existing user who later disables login startup is not shown the first-launch guide");
+    Expect(!StartupGuide.OfferStartupOptIn(startupEnabled: false, TryMarkWelcome, DeclineStartup) && prompts == 1,
+        "the first manual launch shows the guide and an unchecked choice leaves login startup off");
+    using var reopenedSettings = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(welcomeTestKey, writable: true)!;
+    bool UnexpectedPrompt()
+    {
+        prompts++;
+        return true;
+    }
+    Expect(!StartupGuide.OfferStartupOptIn(false, () => FirstLaunchSettings.TryMarkShown(reopenedSettings), UnexpectedPrompt) && prompts == 1,
+        "a later launch reads the saved completion marker and skips the guide");
+    Expect(StartupGuide.OfferStartupOptIn(false, () => true, () => true),
+        "the first-launch guide can opt in to login startup");
+}
+finally
+{
+    Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(welcomeTestKey, throwOnMissingSubKey: false);
+    Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(existingUserWelcomeKey, throwOnMissingSubKey: false);
+}
 
 Expect(LogitechHidppReader.FindKnownReceiver(@"USB\VID_046D&PID_C548\TEST") is { MaxSlots: 6, DisplayName: "Logi Bolt" }, "Logi Bolt receiver");
 Expect(LogitechHidppReader.FindKnownReceiver(@"USB\VID_046D&PID_C52B\TEST") is { MaxSlots: 6 }, "Logitech Unifying receiver");
@@ -224,6 +266,21 @@ _ = LogitechHidppReader.ReadDeviceAsync(
     logiUnsupportedTransport, CancellationToken.None, slotCache: new(), unsupportedCache: logiUnsupportedCache).GetAwaiter().GetResult();
 Expect(writesAfterExplicitUnsupported > 0 && logiUnsupportedTransport.WriteCount == writesAfterExplicitUnsupported,
     "Logitech caches explicit no-battery feature replies and skips future writes");
+
+var pairedDeviceCache = new ConcurrentDictionary<string, LogitechHidppReader.CachedSlot>();
+var pairedUnsupportedCache = new ConcurrentDictionary<string, byte>();
+IReadOnlyList<UsbDeviceReading> ReadPairedLogitech(MockLogitechTransport transport) => LogitechHidppReader.ReadDeviceAsync(
+    @"USB\VID_046D&PID_C548\REPAIR", "Logi Bolt Receiver", ["hid://logi-repair"], transport, CancellationToken.None,
+    catalog: logiSharedCatalog, slotCache: pairedDeviceCache, unsupportedCache: pairedUnsupportedCache).GetAwaiter().GetResult();
+
+Expect(ReadPairedLogitech(new MockLogitechTransport(validLogiCollection, respondToSlot: 1, supportBatteryFeatures: false)).Count == 0,
+    "Logitech receiver has no reading for the original device without battery support");
+var firstPairedMouse = new MockLogitechTransport(validLogiCollection, respondToSlot: 1, batteryPercent: 78, deviceName: "MX Master 3S");
+Expect(ReadPairedLogitech(firstPairedMouse) is [{ Peripheral: { Name: "MX Master 3S", Battery: 78 } }] &&
+    firstPairedMouse.SawPingBeforeBattery, "Logitech reads a supported device paired to the same slot as an unsupported device");
+var replacementMouse = new MockLogitechTransport(validLogiCollection, respondToSlot: 1, batteryPercent: 54, deviceName: "MX Anywhere 3S");
+Expect(ReadPairedLogitech(replacementMouse) is [{ Peripheral: { Name: "MX Anywhere 3S", Battery: 54 } }] &&
+    replacementMouse.SawPingBeforeBattery, "Logitech identifies a replacement device even when its battery feature uses the same index");
 
 var sampleDevices = new[]
 {
@@ -440,6 +497,29 @@ var sharedUnknownUsb = PeripheralDiscovery.BuildUsbPeripheral(sharedReceiver, "U
 Expect(sharedUnknownUsb is { Name: "Unknown Shared Mouse", Battery: 62, Source: BatterySource.WindowsDevice, ReceiverStatus: null },
     "shared VID/PID unknown model retains Windows standard battery reading");
 
+var rainyPending = UsbBatteryReaders.ToPeripheral(rainyDongle!, null);
+var rainySystem = PeripheralDiscovery.BuildUsbPeripheral(rainyReceiverId, "Rainy75", null, [PeripheralKind.Keyboard], 61);
+Expect(rainyPending is { ReceiverStatus: ReceiverLink.Unconfirmed, Battery: null, Kind: PeripheralKind.Keyboard } &&
+    rainySystem == rainyPending && TrayController.CountOnlinePeripherals([rainyPending]) == 0,
+    "Rainy75 retains an unconfirmed receiver row whether the passive listener has no frame or only Windows sees the receiver");
+rainyFrame[10] = 0xED;
+var rainyReported = UsbBatteryReaders.ToPeripheral(rainyDongle!, UsbBatteryReaders.ParseRainyBattery(rainyFrame));
+Expect(rainyReported is { ReceiverStatus: null, Battery: 64, Source: BatterySource.UsbHid },
+    "a valid Rainy75 HID frame confirms the keyboard is online");
+var rainyMerged = PeripheralDiscovery.MergeUsbDevices(new Dictionary<string, Peripheral> { [rainyReceiverId] = rainySystem! },
+    [new UsbDeviceReading(rainyReceiverId, rainyReported)]);
+Expect(rainyMerged is [{ Battery: 64, ReceiverStatus: null }], "one online Rainy75 row replaces the receiver fallback when the first frame arrives");
+var rainyReading = UsbBatteryReaders.ParseRainyBattery(rainyFrame)!.Value;
+var frameAt = DateTimeOffset.UnixEpoch;
+Expect(UsbBatteryReaders.StorePassiveReading(rainyReceiverId, rainyReading, frameAt), "the first Rainy75 frame requests an update");
+Expect(!UsbBatteryReaders.StorePassiveReading(rainyReceiverId, rainyReading, frameAt.AddSeconds(30)),
+    "a repeated fresh Rainy75 frame does not need a UI update");
+Expect(UsbBatteryReaders.StorePassiveReading(rainyReceiverId, rainyReading, frameAt.AddSeconds(91)),
+    "the same Rainy75 reading after cache expiry requests an immediate update");
+Expect(PeripheralDiscovery.IsUsbPeripheralNode(Guid.Empty, rainyReceiverId) &&
+    !PeripheralDiscovery.IsUsbPeripheralNode(Guid.Empty, @"USB\VID_36B0&PID_3075\TEST"),
+    "Windows scans the known passive receiver root even before it has a HID child");
+
 const string wiredA5Id = @"USB\VID_2023&PID_F019\WIRED";
 var a5SystemFallback = new Dictionary<string, Peripheral>(StringComparer.OrdinalIgnoreCase)
 {
@@ -535,7 +615,259 @@ using (var liveMenu = new FluentContextMenu
     Expect(!liveMenu.Visible, "clicking exit still closes tray menu");
 }
 
-Console.WriteLine("Receiver identity, battery reports, HID++ 2.0, Razer, Sony, tray icon, and Fluent menu checks passed.");
+// Hover summary popup sizing, positioning, state transitions, and rendering
+var bottomIcon = new System.Drawing.Point(1880, 1060);
+var hoverEmptySize = TrayHoverPopup.CalculateBounds(bottomIcon, [], screenWorkArea, 96).Size;
+var hoverOneSize = TrayHoverPopup.CalculateBounds(bottomIcon, [mixedOnlineAndReceiver[0]], screenWorkArea, 96).Size;
+var hoverThreeBounds = TrayHoverPopup.CalculateBounds(bottomIcon, mixedOnlineAndReceiver, screenWorkArea, 96);
+var hoverThreeSize = hoverThreeBounds.Size;
+Expect(hoverEmptySize.Width >= 132 && hoverEmptySize.Height == 36, "empty hover popup uses compact single-line size");
+Expect(hoverOneSize.Width >= 124 && hoverThreeSize.Height > hoverOneSize.Height,
+    "hover popup grows vertically to display all connected devices");
+Expect(TrayHoverPopup.FormatBatteryLabel(mixedOnlineAndReceiver[0]) == "89%" &&
+    TrayHoverPopup.FormatBatteryLabel(mixedOnlineAndReceiver[2]) == "电量未知",
+    "hover popup formats concise battery labels");
+
+Expect(hoverThreeBounds.Right == 1920 - 8 && hoverThreeBounds.Bottom == 1040 - 8,
+    "bottom taskbar hover popup clamps inside working area above taskbar");
+var hoverOverflowBounds = TrayHoverPopup.CalculateBounds(new System.Drawing.Point(1600, 960), mixedOnlineAndReceiver, screenWorkArea, 96);
+Expect(hoverOverflowBounds.Bottom == 960 - 18,
+    "overflow flyout hover popup leaves clearance above cursor");
+
+var highDpiWorkArea = new System.Drawing.Rectangle(-1366, 0, 1366, 720);
+var manyHoverDevices = Enumerable.Repeat(mixedOnlineAndReceiver[0], 16).ToArray();
+var highDpiHoverBounds = TrayHoverPopup.CalculateBounds(new System.Drawing.Point(-50, 740), manyHoverDevices, highDpiWorkArea, 144);
+Expect(highDpiWorkArea.Contains(highDpiHoverBounds) &&
+    TrayHoverPopup.CalculateVisibleDeviceCount(manyHoverDevices.Length, highDpiHoverBounds.Height, 144) == 13,
+    "the 150% DPI hover popup fits its monitor and reserves a line for hidden devices");
+var highDpiOverflowIcon = new System.Drawing.Point(-50, 620);
+var highDpiOverflowBounds = TrayHoverPopup.CalculateBounds(highDpiOverflowIcon, manyHoverDevices, highDpiWorkArea, 144);
+Expect(highDpiWorkArea.Contains(highDpiOverflowBounds) && highDpiOverflowBounds.Bottom <= highDpiOverflowIcon.Y - 27,
+    "a tall popup does not cover the tray icon inside the overflow flyout");
+
+var footerDevices = Enumerable.Repeat(mixedOnlineAndReceiver[0], 40).ToArray();
+var footer96 = TrayHoverPopup.CalculateBounds(new System.Drawing.Point(1300, 740), footerDevices, new System.Drawing.Rectangle(0, 0, 1366, 720), 96);
+var footer192 = TrayHoverPopup.CalculateBounds(new System.Drawing.Point(2600, 1480), footerDevices, new System.Drawing.Rectangle(0, 0, 2732, 1440), 192);
+Expect(footer192.Width >= footer96.Width * 1.9, "hover footer text scales with the target monitor even when system DPI stays fixed");
+
+var hoverOrigin = new System.Drawing.Point(1850, 1060);
+long? leaveTick = null;
+Expect(TrayController.EvaluateHoverState(false, hoverOrigin, hoverOrigin, 1000, 1100, ref leaveTick) == TrayController.HoverDecision.KeepWaiting,
+    "hover waits before show delay elapses");
+Expect(TrayController.EvaluateHoverState(false, hoverOrigin, hoverOrigin, 1000, 1200, ref leaveTick) == TrayController.HoverDecision.Show,
+    "hover shows once cursor stays on tray icon for show delay");
+Expect(TrayController.EvaluateHoverState(true, hoverOrigin, hoverOrigin, 1000, 5000, ref leaveTick) == TrayController.HoverDecision.KeepVisible,
+    "hover stays visible while cursor remains stationary on tray icon");
+var nearIcon = new System.Drawing.Point(1856, 1060);
+Expect(TrayController.EvaluateHoverState(true, nearIcon, hoverOrigin, 1000, 5100, ref leaveTick) == TrayController.HoverDecision.KeepVisible,
+    "hover keeps the leave grace period when the cursor departs after a long dwell");
+Expect(TrayController.EvaluateHoverState(true, nearIcon, hoverOrigin, 1000, 5189, ref leaveTick) == TrayController.HoverDecision.KeepVisible &&
+    TrayController.EvaluateHoverState(true, nearIcon, hoverOrigin, 1000, 5190, ref leaveTick) == TrayController.HoverDecision.Hide,
+    "hover hides when the grace period expires");
+leaveTick = null;
+Expect(TrayController.EvaluateHoverState(false, new System.Drawing.Point(1920, 1060), hoverOrigin, 1000, 1050, ref leaveTick) == TrayController.HoverDecision.Hide,
+    "hover cancels before showing when cursor sweeps past tray icon");
+leaveTick = null;
+Expect(TrayController.EvaluateHoverState(false, nearIcon, hoverOrigin, 1000, 1200, ref leaveTick) == TrayController.HoverDecision.KeepWaiting &&
+    TrayController.EvaluateHoverState(false, nearIcon, hoverOrigin, 1000, 1289, ref leaveTick) == TrayController.HoverDecision.KeepWaiting &&
+    TrayController.EvaluateHoverState(false, nearIcon, hoverOrigin, 1000, 1290, ref leaveTick) == TrayController.HoverDecision.Hide,
+    "minor movement before the hover delay neither pops prematurely nor resets before grace expires, then cancels cleanly");
+
+using (var populatedHover = new TrayHoverPopup())
+{
+    var workArea = System.Windows.Forms.Screen.FromPoint(System.Drawing.Point.Empty).WorkingArea;
+    var anchor = new System.Drawing.Point(workArea.Right - 1, workArea.Bottom - 1);
+    var manyDevices = Enumerable.Repeat(mixedOnlineAndReceiver[0], workArea.Height / 30 + 8).ToArray();
+    populatedHover.ShowAt(anchor, manyDevices);
+    Expect(workArea.Contains(populatedHover.Bounds), "live hover popup remains entirely within the work area with many devices");
+}
+
+using (var hoverCanvas = new System.Drawing.Bitmap(hoverThreeSize.Width, hoverThreeSize.Height))
+using (var hg = System.Drawing.Graphics.FromImage(hoverCanvas))
+{
+    TrayHoverPopup.RenderContent(hg, hoverThreeSize, mixedOnlineAndReceiver, palette, 96);
+}
+using (var emptyHoverCanvas = new System.Drawing.Bitmap(hoverEmptySize.Width, hoverEmptySize.Height))
+using (var ehg = System.Drawing.Graphics.FromImage(emptyHoverCanvas))
+{
+    TrayHoverPopup.RenderContent(ehg, hoverEmptySize, [], palette, 96);
+}
+
+// T-022: Logitech SoftwareId rotation isolates delayed IRoot.GetFeature replies
+int swCounter = 0;
+var swSequence = Enumerable.Range(0, 16).Select(_ => LogitechHidppReader.NextSoftwareId(ref swCounter)).ToArray();
+Expect(swSequence[0] == 1 && swSequence[14] == 15 && swSequence[15] == 1 && swSequence.All(id => id is >= 1 and <= 15),
+    "Logitech HID++ 2.0 SoftwareId rotates cleanly across 1..15 without ever using 0");
+
+var delayedLogiTransport = new DelayedFeatureLogitechTransport(validLogiCollection, respondToSlot: 1, batteryPercent: 63, deviceName: "MX Vertical");
+var delayedLogiReadings = LogitechHidppReader.ReadDeviceAsync(
+    @"USB\VID_046D&PID_C548\DELAYED", "Logi Bolt Receiver", ["hid://logi-delayed"],
+    delayedLogiTransport, CancellationToken.None,
+    slotCache: new ConcurrentDictionary<string, LogitechHidppReader.CachedSlot>()).GetAwaiter().GetResult();
+Expect(delayedLogiReadings is [{ Peripheral: { Name: "MX Vertical", Battery: 63, Source: BatterySource.UsbHid } }] &&
+    delayedLogiTransport.DelayedReplyInjected &&
+    delayedLogiTransport.QueriedBatteryFeatureIndex == 0x05,
+    "Logitech ignores delayed 0x1004 reply with stale SoftwareId and reads fallback 0x1000 feature index");
+
+// T-006: ATK / VXE / VGN (Compx 17-byte protocol) strict whitelist, zero-write checks & packet parsing
+var compxRequest = CompxMouseReader.BuildBatteryRequest();
+Expect(compxRequest.Length == 17 && compxRequest[0] == 0x08 && compxRequest[1] == 0x04 &&
+    compxRequest[16] == 0x49 && CompxMouseReader.VerifyChecksum(compxRequest),
+    "Compx battery request matches 08 04 ... 49 with 0x55 checksum");
+
+var compxReply = new byte[17];
+compxReply[0] = 0x08;
+compxReply[1] = 0x04;
+compxReply[5] = 0x01;
+compxReply[6] = 84;
+compxReply[7] = 0;
+compxReply[8] = 0x0F;
+compxReply[9] = 0xA0; // 4000 mV
+compxReply[16] = CompxMouseReader.ComputeChecksum(compxReply.AsSpan(0, 16));
+Expect(CompxMouseReader.ParseBatteryResponse(compxReply) is { Online: true, Percent: 84, Charging: false },
+    "Compx normal wireless battery response");
+compxReply[7] = 1;
+compxReply[16] = CompxMouseReader.ComputeChecksum(compxReply.AsSpan(0, 16));
+Expect(CompxMouseReader.ParseBatteryResponse(compxReply) is { Online: true, Percent: 84, Charging: true },
+    "Compx wired/charging battery response");
+compxReply[16] ^= 0x01;
+Expect(CompxMouseReader.ParseBatteryResponse(compxReply) is null, "Compx rejects corrupted checksum");
+
+var compxOffline = new byte[17];
+compxOffline[0] = 0x08;
+compxOffline[1] = 0x04;
+compxOffline[16] = CompxMouseReader.ComputeChecksum(compxOffline.AsSpan(0, 16));
+Expect(CompxMouseReader.ParseBatteryResponse(compxOffline) is { Online: false, Percent: null },
+    "Compx treats 0% + 0mV as sleeping/offline");
+
+var validCompxCollection = new HidTransport.HidCollectionInfo(0xFF02, 0x0002, 17, 17, 0, [0x08], [0x08], []);
+var wrongCompxCollection = new HidTransport.HidCollectionInfo(0x0001, 0x0002, 17, 17, 0, [0x08], [0x08], []);
+var compxUnknownTransport = new MockCompxTransport(validCompxCollection, 77);
+var compxUnknown = CompxMouseReader.ReadDeviceAsync(@"USB\VID_3554&PID_9999\TEST", "Unknown Compx", ["hid://compx-unknown"],
+    compxUnknownTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(compxUnknown is null && compxUnknownTransport.OpenCount == 0 && compxUnknownTransport.WriteCount == 0,
+    "unknown Compx/VXE PID performs zero opens and zero writes");
+
+var compxBadCapsTransport = new MockCompxTransport(validCompxCollection, 77) { CollectionOverride = wrongCompxCollection };
+var compxBadCaps = CompxMouseReader.ReadDeviceAsync(@"USB\VID_3554&PID_F58E\TEST", "VXE R1 SE+", ["hid://compx-badcaps"],
+    compxBadCapsTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(compxBadCaps is null && compxBadCapsTransport.OpenCount == 0 && compxBadCapsTransport.WriteCount == 0,
+    "whitelisted Compx mouse with mismatched HID collection performs zero writes");
+
+var compxValidTransport = new MockCompxTransport(validCompxCollection, 77);
+var compxValid = CompxMouseReader.ReadDeviceAsync(@"USB\VID_3554&PID_F58E\TEST", "VXE R1 SE+", ["hid://compx-valid"],
+    compxValidTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(compxValid is { Peripheral: { Name: "VXE R1 SE+", Connection: "USB 接收器", Battery: 77, Kind: PeripheralKind.Mouse, Source: BatterySource.UsbHid } },
+    "whitelisted VXE R1 SE+ reads battery through Compx vendor HID channel");
+
+// T-006: HyperX Cloud Alpha Wireless strict whitelist, zero-write checks & packet parsing
+var hyperxReq = HyperXHeadsetReader.BuildBatteryRequest(52);
+Expect(hyperxReq.Length == 52 && hyperxReq[0] == 0x21 && hyperxReq[1] == 0xBB && hyperxReq[2] == 0x0B,
+    "HyperX Cloud Alpha Wireless battery request starts with 21 BB 0B");
+Expect(HyperXHeadsetReader.ParseBatteryResponse([0x21, 0xBB, 0x0B, 68, 0x00]) is { Online: true, Percent: 68 },
+    "HyperX Cloud Alpha Wireless parses valid battery percentage");
+Expect(HyperXHeadsetReader.ParseBatteryResponse([0x21, 0xBB, 0x0B, 0, 0x00]) is { Online: false, Percent: null },
+    "HyperX Cloud Alpha Wireless parses 0% as headset offline");
+Expect(HyperXHeadsetReader.ParseBatteryResponse([0x21, 0xBB, 0x0C, 68, 0x00]) is null &&
+    HyperXHeadsetReader.ParseBatteryResponse([0x21, 0xBB, 0x0B, 101, 0x00]) is null,
+    "HyperX rejects unrelated sub-command and out-of-range percentage");
+
+var validHyperxCollection = new HidTransport.HidCollectionInfo(0xFF43, 0x0202, 52, 52, 0, [0x21], [0x21], []);
+var wrongHyperxCollection = new HidTransport.HidCollectionInfo(0xFF00, 0x0001, 52, 52, 0, [0x21], [0x21], []);
+var hyperxUnknownTransport = new MockHyperXTransport(validHyperxCollection, 68);
+var hyperxUnknown = HyperXHeadsetReader.ReadDeviceAsync(@"USB\VID_03F0&PID_9999\TEST", "HP Printer", ["hid://hp-unknown"],
+    hyperxUnknownTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(hyperxUnknown is null && hyperxUnknownTransport.OpenCount == 0 && hyperxUnknownTransport.WriteCount == 0,
+    "unknown HP/HyperX VID_03F0 PID performs zero opens and zero writes");
+
+var hyperxBadCapsTransport = new MockHyperXTransport(wrongHyperxCollection, 68);
+var hyperxBadCaps = HyperXHeadsetReader.ReadDeviceAsync(@"USB\VID_03F0&PID_098D\TEST", "HyperX Cloud Alpha Wireless", ["hid://hx-badcaps"],
+    hyperxBadCapsTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(hyperxBadCaps is null && hyperxBadCapsTransport.OpenCount == 0 && hyperxBadCapsTransport.WriteCount == 0,
+    "HyperX with mismatched HID collection performs zero writes");
+
+var hyperxValidTransport = new MockHyperXTransport(validHyperxCollection, 68);
+var hyperxValid = HyperXHeadsetReader.ReadDeviceAsync(@"USB\VID_03F0&PID_098D\TEST", "HyperX Cloud Alpha Wireless", ["hid://hx-valid"],
+    hyperxValidTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(hyperxValid is { Peripheral: { Name: "HyperX Cloud Alpha Wireless", Battery: 68, Kind: PeripheralKind.Headphones, Source: BatterySource.UsbHid } },
+    "HyperX Cloud Alpha Wireless reads battery via vendor HID channel");
+
+var hyperxOfflineTransport = new MockHyperXTransport(validHyperxCollection, 0);
+var hyperxOffline = HyperXHeadsetReader.ReadDeviceAsync(@"USB\VID_03F0&PID_098D\TEST", "HyperX Cloud Alpha Wireless", ["hid://hx-offline"],
+    hyperxOfflineTransport, CancellationToken.None).GetAwaiter().GetResult();
+Expect(hyperxOffline is { Peripheral: { ReceiverStatus: ReceiverLink.Offline, Battery: null } },
+    "HyperX Cloud Alpha Wireless reports offline receiver state when headset is off");
+
+// Bilingual UI localization checks (ZH vs EN)
+Expect(AppStrings.IsChineseCulture(CultureInfo.GetCultureInfo("zh-CN")) &&
+    AppStrings.IsChineseCulture(CultureInfo.GetCultureInfo("zh-TW")) &&
+    !AppStrings.IsChineseCulture(CultureInfo.GetCultureInfo("en-US")),
+    "UI language detection distinguishes Chinese and English cultures");
+try
+{
+    AppStrings.OverrideChinese = false;
+    var enMouse = new Peripheral("MCHOSE A5", "USB 接收器", 85, PeripheralKind.Mouse) { Source = BatterySource.UsbHid };
+    var enOffline = new Peripheral("MCHOSE V9 PRO 接收器", "USB 接收器", null, PeripheralKind.Headphones) { ReceiverStatus = ReceiverLink.Offline };
+    Expect(AppStrings.AppTitle == "Peripheral Battery" &&
+        AppStrings.ActionRefresh == "Refresh now" &&
+        AppStrings.ActionCheckUpdates == "Check for updates" &&
+        AppStrings.ActionCopyDiagnostics == "Copy diagnostics" &&
+        enMouse.BatteryText == "85%" &&
+        enOffline.BatteryText == "Headset offline" &&
+        AppStrings.FormatDeviceSubtitle(enMouse.Connection, null) == "USB Receiver" &&
+        AppStrings.FormatDeviceSubtitle(enOffline.Connection, enOffline.ReceiverStatus) == "USB Receiver · Offline" &&
+        TrayController.FormatHeaderSubtitle([enMouse, enOffline], isRefreshing: false) == "1 connected" &&
+        TrayController.FormatTrayTooltip([enOffline]) == "Wireless Devices — Receiver only",
+        "English UI localization formats titles, actions, statuses, and subtitles cleanly");
+}
+finally
+{
+    AppStrings.OverrideChinese = true;
+}
+
+// Second-instance activation event & anchor checks
+string testEventName = $@"Local\WirelessDeviceManagement.TestActivate.{Guid.NewGuid():N}";
+using (var waitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, testEventName))
+{
+    Expect(WirelessDeviceManagement.Program.SignalRunningInstance(testEventName) && waitEvent.WaitOne(100),
+        "second-instance signal wakes the existing instance activation event");
+}
+var activationAnchor = TrayController.CalculateActivationAnchor(screenWorkArea, 96);
+Expect(activationAnchor.X < screenWorkArea.Right && activationAnchor.Y > screenWorkArea.Bottom,
+    "second-instance activation anchor opens cleanly above bottom-right taskbar notification area");
+
+// Sanitized diagnostic exporter checks (strict privacy redaction)
+Expect(DiagnosticExporter.SanitizeHardwareId(@"\\?\hid#vid_2023&pid_f013&mi_01#8&deadbeef&0&0000#{4d1e55b2}") == "VID_2023&PID_F013",
+    "diagnostic sanitizer keeps only VID/PID and strips serial/instance tail");
+Expect(DiagnosticExporter.SanitizeHardwareId(@"BTHENUM\DEV_AABBCCDDEEFF\7&123456") == "Redacted",
+    "diagnostic sanitizer completely redacts Bluetooth MAC addresses");
+var diagReport = DiagnosticExporter.BuildReport(
+    mixedOnlineAndReceiver,
+    [new DiagnosticExporter.SanitizedHidEntry("VID_2023&PID_F013", "MCHOSE A5", 0xFFFF, 0x0001, 65, 65, 65, "Feat:0x00")],
+    "1.1.0", "Microsoft Windows 11", "X64", "zh-CN");
+Expect(diagReport.Contains("VID_2023&PID_F013", StringComparison.Ordinal) &&
+    diagReport.Contains("MCHOSE A5", StringComparison.Ordinal) &&
+    !diagReport.Contains("AABBCCDDEEFF", StringComparison.Ordinal) &&
+    !diagReport.Contains(@"C:\Users", StringComparison.OrdinalIgnoreCase),
+    "sanitized diagnostic Markdown includes device & HID signatures without sensitive data");
+
+// Manual update checker SemVer & URL safety checks
+Expect(UpdateChecker.TryParseVersion("v1.2.3", out var parsedVer) && parsedVer == new Version(1, 2, 3),
+    "update checker parses v-prefixed SemVer tags");
+Expect(UpdateChecker.TryParseVersion("v2.0.0-beta.1", out var betaVer) && betaVer == new Version(2, 0, 0),
+    "update checker strips prerelease suffix cleanly");
+Expect(!UpdateChecker.TryParseVersion("not-a-version", out _), "update checker rejects invalid version tags");
+Expect(UpdateChecker.IsSafeReleaseUrl("https://github.com/LINOO-CH/WirelessDeviceManagement/releases/tag/v1.1.0") &&
+    !UpdateChecker.IsSafeReleaseUrl("https://evil.example.com/releases/tag/v1.1.0") &&
+    !UpdateChecker.IsSafeReleaseUrl("http://github.com/LINOO-CH/WirelessDeviceManagement/releases/tag/v1.1.0"),
+    "update checker restricts external launch URLs strictly to HTTPS repository releases");
+Expect(UpdateChecker.CompareRelease(new Version(1, 0, 0), "v1.1.0", "https://github.com/LINOO-CH/WirelessDeviceManagement/releases/tag/v1.1.0").Status == UpdateChecker.UpdateStatus.UpdateAvailable &&
+    UpdateChecker.CompareRelease(new Version(1, 1, 0), "v1.1.0", null).Status == UpdateChecker.UpdateStatus.UpToDate &&
+    UpdateChecker.CompareRelease(new Version(1, 1, 0), "invalid", null).Status == UpdateChecker.UpdateStatus.Failed,
+    "update checker compares current vs latest release versions accurately");
+
+AppStrings.OverrideChinese = null;
+Console.WriteLine("Receiver identity, battery reports, HID++ 2.0, Razer, Sony, Compx, HyperX, localization, diagnostics, update check, tray icon, hover summary, and Fluent menu checks passed.");
 
 static void Expect([DoesNotReturnIf(false)] bool condition, string description)
 {
@@ -763,6 +1095,240 @@ sealed class MockRazerTransport(
                 return false;
             nextReply.CopyTo(buffer, 0);
             return true;
+        }
+
+        public void Dispose() { }
+    }
+}
+
+sealed class DelayedFeatureLogitechTransport(
+    HidTransport.HidCollectionInfo collection,
+    byte respondToSlot,
+    byte batteryPercent,
+    string deviceName) : LogitechHidppReader.ILogitechTransport
+{
+    private readonly byte respondToSlot = respondToSlot;
+    private readonly byte batteryPercent = batteryPercent;
+    private readonly string deviceName = deviceName;
+
+    public bool DelayedReplyInjected { get; private set; }
+    public byte QueriedBatteryFeatureIndex { get; private set; }
+
+    public bool TryGetCollectionInfo(string path, out HidTransport.HidCollectionInfo info)
+    {
+        info = collection;
+        return true;
+    }
+
+    public LogitechHidppReader.ILogitechSession? OpenSession(string path) => new Session(this);
+
+    private sealed class Session(DelayedFeatureLogitechTransport owner) : LogitechHidppReader.ILogitechSession
+    {
+        private readonly Queue<byte[]> pending = new();
+        private byte[]? delayedStaleUnifiedReply;
+
+        public Task WriteAsync(byte[] report, CancellationToken token)
+        {
+            byte index = report[1];
+            byte feature = report[2];
+            byte fnSw = report[3];
+            var reply = new byte[20];
+            reply[0] = 0x11;
+            reply[1] = index;
+
+            if (index != owner.respondToSlot)
+            {
+                reply[2] = 0xFF;
+                reply[3] = feature;
+                reply[4] = fnSw;
+                reply[5] = 0x05;
+                pending.Enqueue(reply);
+                return Task.CompletedTask;
+            }
+
+            if (feature == 0x00 && (fnSw >> 4) == 0x01)
+            {
+                reply[2] = 0x00;
+                reply[3] = fnSw;
+                reply[4] = 4;
+                reply[5] = 5;
+                reply[6] = report[6];
+                pending.Enqueue(reply);
+            }
+            else if (feature == 0x00 && (fnSw >> 4) == 0x00)
+            {
+                ushort featureId = (ushort)((report[4] << 8) | report[5]);
+                if (featureId == 0x1004)
+                {
+                    // Simulate timeout on 0x1004 and stash its late reply to arrive during the 0x1000 fallback!
+                    reply[2] = 0x00;
+                    reply[3] = fnSw;
+                    reply[4] = 0x09; // Stale wrong feature index
+                    delayedStaleUnifiedReply = reply;
+                    return Task.CompletedTask;
+                }
+
+                if (featureId == 0x1000 && delayedStaleUnifiedReply is not null)
+                {
+                    owner.DelayedReplyInjected = true;
+                    pending.Enqueue(delayedStaleUnifiedReply);
+                    delayedStaleUnifiedReply = null;
+                }
+
+                reply[2] = 0x00;
+                reply[3] = fnSw;
+                reply[4] = featureId switch
+                {
+                    0x1000 => 0x05,
+                    0x0005 => 0x06,
+                    _ => 0x00,
+                };
+                pending.Enqueue(reply);
+            }
+            else if (feature == 0x05 && (fnSw >> 4) == 0x00)
+            {
+                owner.QueriedBatteryFeatureIndex = feature;
+                reply[2] = 0x05;
+                reply[3] = fnSw;
+                reply[4] = owner.batteryPercent;
+                reply[5] = 50;
+                reply[6] = 0;
+                pending.Enqueue(reply);
+            }
+            else if (feature == 0x06 && (fnSw >> 4) == 0x00)
+            {
+                reply[2] = 0x06;
+                reply[3] = fnSw;
+                reply[4] = (byte)System.Text.Encoding.UTF8.GetByteCount(owner.deviceName);
+                pending.Enqueue(reply);
+            }
+            else if (feature == 0x06 && (fnSw >> 4) == 0x01)
+            {
+                var nameBytes = System.Text.Encoding.UTF8.GetBytes(owner.deviceName);
+                int offset = report[4];
+                int take = Math.Min(16, Math.Max(0, nameBytes.Length - offset));
+                reply[2] = 0x06;
+                reply[3] = fnSw;
+                nameBytes.AsSpan(offset, take).CopyTo(reply.AsSpan(4));
+                pending.Enqueue(reply);
+            }
+            else if (feature == 0x06 && (fnSw >> 4) == 0x02)
+            {
+                reply[2] = 0x06;
+                reply[3] = fnSw;
+                reply[4] = 3;
+                pending.Enqueue(reply);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<int> ReadAsync(byte[] buffer, CancellationToken token)
+        {
+            if (pending.Count == 0)
+                return Task.FromResult(0);
+            var next = pending.Dequeue();
+            next.CopyTo(buffer, 0);
+            return Task.FromResult(next.Length);
+        }
+
+        public void Dispose() { }
+    }
+}
+
+sealed class MockCompxTransport(HidTransport.HidCollectionInfo collection, byte batteryPercent) : CompxMouseReader.ICompxTransport
+{
+    public HidTransport.HidCollectionInfo? CollectionOverride { get; set; }
+    public int OpenCount { get; private set; }
+    public int WriteCount { get; private set; }
+
+    public bool TryGetCollectionInfo(string path, out HidTransport.HidCollectionInfo info)
+    {
+        info = CollectionOverride ?? collection;
+        return true;
+    }
+
+    public CompxMouseReader.ICompxSession? OpenSession(string path)
+    {
+        OpenCount++;
+        return new Session(this, batteryPercent);
+    }
+
+    private sealed class Session(MockCompxTransport owner, byte percent) : CompxMouseReader.ICompxSession
+    {
+        private byte[]? pending;
+
+        public Task WriteAsync(byte[] report, CancellationToken token)
+        {
+            owner.WriteCount++;
+            var reply = new byte[17];
+            reply[0] = 0x08;
+            reply[1] = 0x04;
+            reply[5] = 0x01;
+            reply[6] = percent;
+            reply[7] = 0;
+            reply[8] = 0x0F;
+            reply[9] = 0xA0;
+            reply[16] = CompxMouseReader.ComputeChecksum(reply.AsSpan(0, 16));
+            pending = reply;
+            return Task.CompletedTask;
+        }
+
+        public Task<int> ReadAsync(byte[] buffer, CancellationToken token)
+        {
+            if (pending is null)
+                return Task.FromResult(0);
+            pending.CopyTo(buffer, 0);
+            int len = pending.Length;
+            pending = null;
+            return Task.FromResult(len);
+        }
+
+        public void Dispose() { }
+    }
+}
+
+sealed class MockHyperXTransport(HidTransport.HidCollectionInfo collection, byte batteryPercent) : HyperXHeadsetReader.IHyperXTransport
+{
+    public int OpenCount { get; private set; }
+    public int WriteCount { get; private set; }
+
+    public bool TryGetCollectionInfo(string path, out HidTransport.HidCollectionInfo info)
+    {
+        info = collection;
+        return true;
+    }
+
+    public HyperXHeadsetReader.IHyperXSession? OpenSession(string path, int inputLength)
+    {
+        OpenCount++;
+        return new Session(this, batteryPercent, inputLength);
+    }
+
+    private sealed class Session(MockHyperXTransport owner, byte percent, int inputLength) : HyperXHeadsetReader.IHyperXSession
+    {
+        private byte[]? pending;
+
+        public Task WriteAsync(byte[] report, CancellationToken token)
+        {
+            owner.WriteCount++;
+            var reply = new byte[Math.Max(20, inputLength)];
+            reply[0] = 0x21;
+            reply[1] = 0xBB;
+            reply[2] = 0x0B;
+            reply[3] = percent;
+            pending = reply;
+            return Task.CompletedTask;
+        }
+
+        public Task<int> ReadAsync(byte[] buffer, CancellationToken token)
+        {
+            if (pending is null)
+                return Task.FromResult(0);
+            int len = Math.Min(buffer.Length, pending.Length);
+            pending.AsSpan(0, len).CopyTo(buffer);
+            pending = null;
+            return Task.FromResult(len);
         }
 
         public void Dispose() { }

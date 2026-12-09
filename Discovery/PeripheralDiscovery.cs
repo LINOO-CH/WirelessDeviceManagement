@@ -191,7 +191,11 @@ internal static class PeripheralDiscovery
         int? battery)
     {
         if (UsbBatteryReaders.IsDedicatedReceiver(rootId, productName))
-            return null;
+        {
+            // Preserve the receiver when Windows sees it but its HID collection is unavailable.
+            return UsbBatteryReaders.FindProfile(rootId, productName) is { IsReceiver: true, PassiveParser: not null } receiver
+                ? UsbBatteryReaders.ToPeripheral(receiver, null) : null;
+        }
 
         var name = productName ?? systemName ?? "USB 外设";
         var kind = ResolveCompositeKind(childKinds, productName ?? systemName);
@@ -217,9 +221,7 @@ internal static class PeripheralDiscovery
 
     private static void AddUsbPeripheral(WindowsDeviceApi.PresentDevice device, Dictionary<string, UsbAggregate> usb)
     {
-        bool relevantClass = device.Class == MouseClass || device.Class == KeyboardClass ||
-            device.Class == MediaClass || device.Class == HidClass;
-        if (!relevantClass)
+        if (!IsUsbPeripheralNode(device.Class, device.Id))
             return;
 
         uint? root = WindowsDeviceApi.FindPhysicalUsbDevice(device.Instance, device.Id);
@@ -229,8 +231,6 @@ internal static class PeripheralDiscovery
         var productName = WindowsDeviceApi.GetUsbProductName(instance);
         var systemName = WindowsDeviceApi.GetDisplayName(instance);
         var rootId = WindowsDeviceApi.GetInstanceId(instance) ?? device.Id;
-        if (UsbBatteryReaders.IsDedicatedReceiver(rootId, productName))
-            return;
 
         var hardwareIds = device.Class == HidClass ? WindowsDeviceApi.GetHardwareAndCompatibleIds(device.Instance) : [];
         var childKind = ClassifyUsbChild(device.Class, hardwareIds);
@@ -252,6 +252,11 @@ internal static class PeripheralDiscovery
         if (aggregate.Battery is null && battery.HasValue)
             aggregate.Battery = battery;
     }
+
+    internal static bool IsUsbPeripheralNode(Guid deviceClass, string instanceId) =>
+        deviceClass == MouseClass || deviceClass == KeyboardClass || deviceClass == MediaClass || deviceClass == HidClass ||
+        (instanceId.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase) &&
+            UsbBatteryReaders.FindProfile(instanceId, null) is { IsReceiver: true, PassiveParser: not null });
 
     internal static PeripheralKind ClassifyUsbChild(Guid deviceClass, IReadOnlyList<string> hardwareIds)
     {

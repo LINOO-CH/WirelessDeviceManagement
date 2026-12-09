@@ -187,16 +187,19 @@ internal sealed class DeviceMenuItem : ToolStripMenuItem
     public DeviceMenuItem(Peripheral device)
     {
         this.device = device;
-        label = device.Name.Length <= 35 ? device.Name : device.Name[..34] + "…";
+        string displayName = AppStrings.LocalizeDeviceName(device.Name);
+        label = displayName.Length <= 35 ? displayName : displayName[..34] + "…";
         subtitle = BuildSubtitle(device);
         Text = $"{label.Replace("&", "&&")}  {device.BatteryText}";
 
-        var details = new List<string> { $"{device.Name}，{device.Connection}，{device.BatteryText}" };
+        var details = new List<string> { $"{displayName}, {AppStrings.LocalizeConnection(device.Connection)}, {device.BatteryText}" };
+        if (AppStrings.UseChinese)
+            details[0] = $"{displayName}，{device.Connection}，{device.BatteryText}";
         if (device.BatterySourceText is string source)
-            details.Add($"读数来自{source}");
+            details.Add(AppStrings.FormatReadingSource(source));
         if (device.StatusDetail is string detail)
             details.Add(detail);
-        AccessibleName = string.Join("。", details);
+        AccessibleName = string.Join(AppStrings.UseChinese ? "。" : ". ", details);
         ToolTipText = string.Join(Environment.NewLine, details);
     }
 
@@ -235,7 +238,7 @@ internal sealed class DeviceMenuItem : ToolStripMenuItem
 
         using (var deviceGlyphFont = TrayTheme.CreateGlyphFont(TrayTheme.Scale(16, dpi)))
         {
-            TrayTheme.DrawGlyph(g, DeviceGlyph(device.Kind), deviceGlyphFont, palette.TextPrimary, badgeRect);
+            TrayTheme.DrawGlyph(g, TrayTheme.DeviceGlyph(device.Kind), deviceGlyphFont, palette.TextPrimary, badgeRect);
         }
 
         var accent = TrayTheme.BatteryColor(device, palette);
@@ -272,7 +275,7 @@ internal sealed class DeviceMenuItem : ToolStripMenuItem
 
         float iconX = bounds.Right - padX - batteryIconWidth;
         float iconY = bounds.Top + (bounds.Height - batteryIconHeight) / 2f;
-        DrawBatterySymbol(g, new RectangleF(iconX, iconY, batteryIconWidth, batteryIconHeight), device, accent, palette, dpi);
+        TrayTheme.DrawBatterySymbol(g, new RectangleF(iconX, iconY, batteryIconWidth, batteryIconHeight), device, accent, palette, dpi);
 
         int valueRight = (int)Math.Floor(iconX) - iconTextGap;
         var valueRect = new Rectangle(valueRight - batteryTextWidth, bounds.Top, batteryTextWidth, bounds.Height);
@@ -281,67 +284,8 @@ internal sealed class DeviceMenuItem : ToolStripMenuItem
         g.Restore(state);
     }
 
-    private static void DrawBatterySymbol(Graphics g, RectangleF bounds, Peripheral device, Color accent, TrayPalette palette, int dpi)
-    {
-        float scale = dpi / 96f;
-        float stroke = Math.Max(1.25f, 1.35f * scale);
-        float nubGap = Math.Max(1f, 1.2f * scale);
-        float nubWidth = Math.Max(2f, 2.3f * scale);
-        float nubHeight = Math.Max(4f, bounds.Height * 0.44f);
-        float bodyWidth = Math.Max(8f, bounds.Width - nubGap - nubWidth);
-        float radius = Math.Max(2f, 2.8f * scale);
-
-        var bodyRect = new RectangleF(bounds.Left + stroke / 2f, bounds.Top + stroke / 2f,
-            bodyWidth - stroke, bounds.Height - stroke);
-        var outlineColor = device.Battery.HasValue
-            ? Color.FromArgb(205, accent)
-            : palette.BatteryUnknown;
-
-        using (var bodyPath = TrayTheme.CreateRoundedRect(bodyRect, radius))
-        using (var bgBrush = new SolidBrush(palette.Track))
-        using (var borderPen = new Pen(outlineColor, stroke))
-        {
-            if (device.Battery.HasValue)
-                g.FillPath(bgBrush, bodyPath);
-            g.DrawPath(borderPen, bodyPath);
-        }
-
-        var nubRect = new RectangleF(bounds.Left + bodyWidth + nubGap,
-            bounds.Top + (bounds.Height - nubHeight) / 2f, nubWidth, nubHeight);
-        using (var nubPath = TrayTheme.CreateRoundedRect(nubRect, Math.Max(0.8f, nubWidth / 2f)))
-        using (var nubBrush = new SolidBrush(outlineColor))
-        {
-            g.FillPath(nubBrush, nubPath);
-        }
-
-        if (device.Battery is int percent && percent > 0)
-        {
-            float inset = stroke + Math.Max(1.1f, 1.2f * scale);
-            float innerWidth = Math.Max(0f, bodyRect.Width - inset * 2f + stroke);
-            float innerHeight = Math.Max(2f, bodyRect.Height - inset * 2f + stroke);
-            float fillWidth = Math.Min(innerWidth, Math.Max(Math.Min(innerWidth, 2.6f * scale), innerWidth * Math.Clamp(percent, 0, 100) / 100f));
-            var fillRect = new RectangleF(bounds.Left + inset, bounds.Top + inset, fillWidth, innerHeight);
-            using var fillPath = TrayTheme.CreateRoundedRect(fillRect, Math.Max(1f, 1.4f * scale));
-            using var fillBrush = new SolidBrush(accent);
-            g.FillPath(fillBrush, fillPath);
-        }
-    }
-
-    private static string BuildSubtitle(Peripheral device) => device switch
-    {
-        { ReceiverStatus: ReceiverLink.Offline } => $"{device.Connection} · 离线",
-        { ReceiverStatus: ReceiverLink.Unconfirmed } => $"{device.Connection} · 未确认在线",
-        _ => device.Connection,
-    };
-
-    private static string DeviceGlyph(PeripheralKind kind) => kind switch
-    {
-        PeripheralKind.Mouse => "\uE962",
-        PeripheralKind.Keyboard => "\uE765",
-        PeripheralKind.Headphones => "\uE7F6",
-        PeripheralKind.Gamepad => "\uE7FC",
-        _ => "\uE8CE",
-    };
+    private static string BuildSubtitle(Peripheral device) =>
+        AppStrings.FormatDeviceSubtitle(device.Connection, device.ReceiverStatus);
 }
 
 internal sealed class DeviceMenuRenderer : ToolStripRenderer
