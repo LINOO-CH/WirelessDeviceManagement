@@ -1,0 +1,70 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build tests/WirelessDeviceManagement.Tests.csproj -c Release -warnaserror
+      - run: dotnet run --project tests/WirelessDeviceManagement.Tests.csproj -c Release --no-build
+
+  publish-build:
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        runtime: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: >-
+          dotnet publish WirelessDeviceManagement.csproj -c Release -r ${{ matrix.runtime }}
+          --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None -o out -warnaserror
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WirelessDeviceManagement-${{ matrix.runtime }}
+          path: out/WirelessDeviceManagement.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish-build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: release-artifacts
+      - name: Prepare release binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "release-artifacts/WirelessDeviceManagement-win-x64/WirelessDeviceManagement.exe" "dist/WirelessDeviceManagement-win-x64.exe"
+          Copy-Item "release-artifacts/WirelessDeviceManagement-win-arm64/WirelessDeviceManagement.exe" "dist/WirelessDeviceManagement-win-arm64.exe"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create "${{ github.ref_name }}" dist/WirelessDeviceManagement-win-x64.exe dist/WirelessDeviceManagement-win-arm64.exe --generate-notes

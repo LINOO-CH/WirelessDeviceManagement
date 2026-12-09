@@ -1,0 +1,14 @@
+bin/
+obj/
+out/
+.vs/
+*.user
+*.log
+Thumbs.db
+.DS_Store
+/.tools/
+/.agents/
+/.codex/
+/AGENTS.md
+/CLAUDE.md
+/docs/
