@@ -1,5 +1,9 @@
 # Wireless Device Management
 
+<p align="center">
+  <b>简体中文</b> · <a href="README.en.md">English</a>
+</p>
+
 一款轻量级、零第三方依赖的 **Windows 系统托盘外设电量监控工具**，用来在任务栏一眼查看鼠标、键盘、耳机、手柄等有线与无线外设的剩余电量和连接状态。
 
 <p align="center">
@@ -24,7 +28,7 @@
 
 ### 2. 下载与选择版本
 
-前往本仓库右侧的 **[Releases](../../releases)** 页面（或在 [Actions](../../actions) 最新构建产物中）下载适合你电脑架构的版本：
+前往本仓库右侧的 **[Releases](https://github.com/LINOO-CH/WirelessDeviceManagement/releases)** 页面（或在 [Actions](https://github.com/LINOO-CH/WirelessDeviceManagement/actions) 最新构建产物中）下载适合你电脑架构的版本：
 
 | 文件名 | 适用设备 |
 | :--- | :--- |
@@ -101,7 +105,7 @@ Windows 系统默认不解析各厂商私有的 2.4G 接收器电量协议。为
 
 ## 反馈 Bug 与申请适配新设备
 
-非常欢迎大家提交实机验证结果或新设备适配申请！请前往本仓库 **[Issues → 新建 Issue → 选择「设备兼容性 / Device compatibility」](../../issues/new/choose)** 模板填写：
+非常欢迎大家提交实机验证结果或新设备适配申请！请前往本仓库 **[Issues → 新建 Issue → 选择「设备兼容性 / Device compatibility」](https://github.com/LINOO-CH/WirelessDeviceManagement/issues/new/choose)** 模板填写：
 
 1. **品牌、完整型号与连接方式**（蓝牙 / 2.4G 接收器 / 有线；如有接收器固件版本号请一并注明）；
 2. **USB VID / PID（脱敏提供）**：
